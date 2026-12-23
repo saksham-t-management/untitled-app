@@ -358,7 +358,9 @@ describe("provider report", () => {
       sourceAt: null,
     });
     expect(x.totals.production).toBe(0.02);
-    expect(x.daily?.reduce((s, d) => s + d.production, 0)).toBeCloseTo(0.03);
+    expect(x.daily?.reduce((s, d) => s + (d.production ?? 0), 0)).toBeCloseTo(
+      0.03,
+    );
   });
 });
 
@@ -643,3 +645,174 @@ describe("dashboard sections", () => {
     );
   });
 });
+
+describe("stage 3 review regressions", () => {
+  it("unavailable raw resources make provider columns and dependent totals null; empty ones give genuine zeros", () => {
+    const missingSplits = input(example);
+    missingSplits.available.paysplits = false;
+    const a = buildOfficeReport(missingSplits).providerReport;
+    expect(a.unavailable).toEqual(["ptIncome", "unearned"]);
+    expect(a.rows[0]).toMatchObject({
+      production: 1000,
+      totProd: 850,
+      ptIncome: null,
+      unearned: null,
+      insIncome: 150,
+      totalIncome: null,
+    });
+    expect(a.totals.totalIncome).toBeNull();
+    // Retrieved but genuinely empty: zero, not unavailable.
+    const empty = buildOfficeReport(
+      input({ ...example, paysplits: [] }),
+    ).providerReport;
+    expect(empty.unavailable).toEqual([]);
+    expect(empty.rows[0]).toMatchObject({
+      ptIncome: 0,
+      unearned: 0,
+      totalIncome: 150,
+    });
+    // Production unavailable: days worked unknown too.
+    const noProcs = input(example);
+    noProcs.available.procedurelogs = false;
+    const b = buildOfficeReport(noProcs).providerReport;
+    expect(b.rows[0]).toMatchObject({
+      production: null,
+      totProd: null,
+      daysWorked: null,
+    });
+  });
+
+  it("null propagates through selection totals and CSV", () => {
+    const i = input(example);
+    i.available.claimprocs = false;
+    const r = buildOfficeReport(i).providerReport;
+    const t = selectionTotals(r.rows, new Set([1]));
+    expect(t).toMatchObject({
+      production: 1000,
+      writeoff: null,
+      insIncome: null,
+      totProd: null,
+      totalIncome: null,
+      ptIncome: 200,
+    });
+    expect(selectionTotals(r.rows, new Set()).writeoff).toBe(0);
+    const lines = providerCsv(r.rows, new Set([1]))
+      .trim()
+      .split("\r\n");
+    expect(lines[1]).toBe(
+      "DOC1,1000.00,-100.00,unavailable,unavailable,200.00,25.00,unavailable,unavailable",
+    );
+    expect(lines[2]).toBe(
+      "Total (selected),1000.00,-100.00,unavailable,unavailable,200.00,25.00,unavailable,unavailable",
+    );
+  });
+
+  it("outstanding estimate = estimated − paid, including received-but-underpaid claims", () => {
+    const rep = buildOfficeReport(
+      input({
+        insplans: [{ PlanNum: 7, CarrierNum: 70 }],
+        carriers: [{ CarrierNum: 70, CarrierName: "Synthetic Mutual" }],
+        claims: [
+          {
+            ClaimNum: 1,
+            PlanNum: 7,
+            ClaimStatus: "S",
+            DateService: "2026-12-02",
+            ClaimFee: 150,
+            InsPayEst: 100,
+            InsPayAmt: 40,
+          },
+          {
+            ClaimNum: 2,
+            PlanNum: 7,
+            ClaimStatus: "R",
+            DateService: "2026-12-03",
+            ClaimFee: 300,
+            InsPayEst: 200,
+            InsPayAmt: 150,
+          },
+          {
+            ClaimNum: 3,
+            PlanNum: 7,
+            ClaimStatus: "R",
+            DateService: "2026-12-04",
+            ClaimFee: 100,
+            InsPayEst: 80,
+            InsPayAmt: 80,
+          },
+        ],
+      }),
+    ).insurance;
+    expect(rep.outstandingEstimate).toBe(110);
+    expect(rep.claimsTable.map((c) => c.gap)).toEqual([0, 50, 60]);
+    expect(rep.claimsTable.reduce((s, c) => s + c.gap, 0)).toBe(
+      rep.outstandingEstimate,
+    );
+    expect(rep.carrierExposure).toEqual([
+      { label: "Synthetic Mutual", value: 110 },
+    ]);
+  });
+
+  it("highest-value procedures span all statuses, ranked by ProcFee", () => {
+    const rep = buildOfficeReport(
+      input({
+        procedurecodes: [
+          {
+            CodeNum: 9,
+            ProcCode: "D2740",
+            Descript: "Crown - porcelain/ceramic",
+          },
+        ],
+        procedurelogs: [
+          {
+            ProcNum: 1,
+            PatNum: 11,
+            ProcStatus: "C",
+            ProcFee: 120,
+            Discount: 0,
+            CodeNum: 9,
+            ProcDate: "2026-12-02",
+          },
+          {
+            ProcNum: 2,
+            PatNum: 12,
+            ProcStatus: "TP",
+            ProcFee: 1350,
+            Discount: 100,
+            CodeNum: 9,
+            ProcDate: "2026-12-03",
+          },
+        ],
+      }),
+    ).financial.topProcedures;
+    expect(top(rep)).toEqual([
+      {
+        patNum: 12,
+        status: "TP",
+        fee: 1350,
+        description: "Crown - porcelain/ceramic",
+      },
+      {
+        patNum: 11,
+        status: "C",
+        fee: 120,
+        description: "Crown - porcelain/ceramic",
+      },
+    ]);
+  });
+});
+
+const top = (
+  r: Array<{
+    patNum: number | null;
+    status: string;
+    fee: number;
+    description: string;
+  }>,
+) =>
+  r.map(({ patNum, status, fee, description }) => ({
+    patNum,
+    status,
+    fee,
+    description,
+  }));

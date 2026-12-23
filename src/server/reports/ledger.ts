@@ -7,7 +7,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { ReportSettings } from "@/lib/reportSettings";
 import { addDays, type Range } from "@/lib/reports/ranges";
-import { num } from "@/lib/reports/normalize";
 import type { CheckDay, LedgerDay } from "@/lib/reports/provider";
 import {
   odLedgerChecks,
@@ -15,6 +14,13 @@ import {
   odLedgerMonths,
 } from "@/server/db/schema";
 import { type OdClient, OdError } from "@/server/od/client";
+import {
+  amount,
+  flag,
+  LEDGER_NULLABLE_SUMS,
+  reqDate,
+  reqId,
+} from "@/server/reports/validate";
 import type { Db } from "@/server/sync/store";
 
 const rowsOf = <T>(r: unknown): T[] =>
@@ -129,8 +135,6 @@ export function retainedMonths(today: string, retainYears: number): string[] {
   return monthsBetween(`${y}-01`, monthOf(today));
 }
 
-const dayKey = (v: unknown) => String(v ?? "").slice(0, 10);
-
 /** Fetch one month (through today for the current month) and aggregate. */
 export async function fetchLedgerMonth(
   client: OdClient,
@@ -148,14 +152,23 @@ export async function fetchLedgerMonth(
   const cps = await q("claimprocs");
   const splits = await q("paysplits");
   const checks = await q("checks");
+  // Validate every row before anything is aggregated or stored.
+  const N = LEDGER_NULLABLE_SUMS;
+  const inMonth = (d: string, ctx: string) => {
+    if (monthOf(d) !== m)
+      throw new OdError("malformed", `${ctx}: row dated ${d} outside ${m}`);
+    return d;
+  };
   const days = new Map<string, LedgerDay>();
-  const at = (d: unknown, p: unknown) => {
-    const k = `${dayKey(d)}|${Number(p) || 0}`;
+  const at = (r: Record<string, unknown>, ctx: string) => {
+    const d = inMonth(reqDate(r, "d", ctx), ctx);
+    const p = reqId(r, "p", ctx);
+    const k = `${d}|${p}`;
     let x = days.get(k);
     if (!x) {
       x = {
-        day: dayKey(d),
-        prov: Number(p) || 0,
+        day: d,
+        prov: p,
         production: 0,
         adjustments: 0,
         writeoff: 0,
@@ -167,26 +180,34 @@ export async function fetchLedgerMonth(
     }
     return x;
   };
-  for (const r of prod) at(r.d, r.p).production += num(r.v);
-  for (const r of adj) at(r.d, r.p).adjustments += num(r.v);
-  for (const r of cps) {
-    const x = at(r.d, r.p);
-    x.writeoff += num(r.wo);
-    x.insIncome += num(r.ins);
-  }
-  for (const r of splits) {
-    const x = at(r.d, r.p);
-    const unearned = num(r.u) !== 0 || r.u === true;
-    if (unearned) x.unearned += num(r.v);
-    else x.ptIncome += num(r.v);
-  }
-  const checkDays: CheckDay[] = checks.map((r) => ({
-    day: dayKey(r.d),
-    amount: num(r.v),
-  }));
-  for (const d of [...days.values(), ...checkDays])
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.day) || monthOf(d.day) !== m)
-      throw new OdError("malformed", `Ledger row dated ${d.day} outside ${m}`);
+  prod.forEach((r, i) => {
+    const c = `ledger production row ${i}`;
+    at(r, c).production += amount(r, "v", c, N);
+  });
+  adj.forEach((r, i) => {
+    const c = `ledger adjustment row ${i}`;
+    at(r, c).adjustments += amount(r, "v", c, N);
+  });
+  cps.forEach((r, i) => {
+    const c = `ledger claimproc row ${i}`;
+    const x = at(r, c);
+    x.writeoff += amount(r, "wo", c, N);
+    x.insIncome += amount(r, "ins", c, N);
+  });
+  splits.forEach((r, i) => {
+    const c = `ledger paysplit row ${i}`;
+    const x = at(r, c);
+    const v = amount(r, "v", c, N);
+    if (flag(r, "u", c)) x.unearned += v;
+    else x.ptIncome += v;
+  });
+  const checkDays: CheckDay[] = checks.map((r, i) => {
+    const c = `ledger check row ${i}`;
+    return {
+      day: inMonth(reqDate(r, "d", c), c),
+      amount: amount(r, "v", c, N),
+    };
+  });
   return { days: [...days.values()], checks: checkDays, splits: stats.splits };
 }
 
@@ -227,16 +248,14 @@ export async function storeLedgerMonth(
     );
   if (data.checks.length)
     ops.push(
-      db
-        .insert(odLedgerChecks)
-        .values(
-          data.checks.map((c) => ({
-            office,
-            month: m,
-            day: c.day,
-            amount: c.amount,
-          })),
-        ),
+      db.insert(odLedgerChecks).values(
+        data.checks.map((c) => ({
+          office,
+          month: m,
+          day: c.day,
+          amount: c.amount,
+        })),
+      ),
     );
   const row = {
     office,

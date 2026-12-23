@@ -23,6 +23,8 @@ import {
   sumOverview,
 } from "@/server/reports/serve";
 import { createTaskQueue } from "@/server/reports/tasks";
+import { drainTasks, scheduleReportTasks } from "@/server/reports/worker";
+import { createQueue, PRIORITY } from "@/server/sync/queue";
 import { serveView, viewUpkeep } from "@/server/reports/views";
 import { runFullSync, runIncrementalSync } from "@/server/sync/engine";
 import { createSyncStore, type SyncStore } from "@/server/sync/store";
@@ -700,6 +702,229 @@ describe.skipIf(!hasDb)(
         "2026-12",
         "2027-01",
       ]);
+    });
+
+    describe("stage 3 review regressions", () => {
+      const goodTables = () => ({
+        procedurelog: [{ d: "2026-12-02", p: 2, v: 300 }],
+        adjustment: [{ d: "2026-12-02", p: 2, v: null }],
+        claimproc: [{ d: "2026-12-03", p: 2, wo: -10, ins: "40.50" }],
+        paysplit: [{ d: "2026-12-04", p: 2, u: 0, v: 20 }],
+        claimpayment: [{ d: "2026-12-05", v: 70 }],
+      });
+      const s0 = { ...rs, ledgerRetainYears: 0 };
+
+      it("malformed ledger rows are rejected and the last good month is preserved", async () => {
+        const ok = fakeShortQuery({ tables: goodTables() });
+        const first = await refreshLedger(
+          t.db,
+          client(ok.fetch, "lv"),
+          "lv",
+          TODAY,
+          new Date(),
+          s0,
+          { force: true },
+        );
+        expect(first.failed).toEqual([]);
+        const snapshot = async () =>
+          t.raw(
+            `SELECT day, prov_num, production, adjustments, ins_income FROM od_ledger_daily WHERE office='lv' ORDER BY day, prov_num`,
+          );
+        const good = await snapshot();
+        // Documented nullable SUM → 0; numeric strings accepted.
+        expect(good.find((r) => r.day === "2026-12-02")).toMatchObject({
+          production: 300,
+          adjustments: 0,
+        });
+        expect(good.find((r) => r.day === "2026-12-03")?.ins_income).toBe(40.5);
+        const cases: Array<
+          [string, (t: ReturnType<typeof goodTables>) => void, RegExp]
+        > = [
+          [
+            "missing alias",
+            (x) => {
+              delete (x.procedurelog[0] as Record<string, unknown>).v;
+            },
+            /missing field "v"/,
+          ],
+          [
+            "invalid date",
+            (x) => {
+              x.procedurelog[0].d = "2026-12-0x";
+            },
+            /invalid date/,
+          ],
+          [
+            "unparseable amount",
+            (x) => {
+              x.claimproc[0].ins = "12abc";
+            },
+            /invalid amount/,
+          ],
+          [
+            "nonfinite amount",
+            (x) => {
+              x.procedurelog[0].v = "Infinity" as unknown as number;
+            },
+            /invalid amount/,
+          ],
+          [
+            "invalid provider",
+            (x) => {
+              x.paysplit[0].p = -1;
+            },
+            /invalid identifier/,
+          ],
+          [
+            "invalid unearned flag",
+            (x) => {
+              x.paysplit[0].u = 7;
+            },
+            /invalid flag/,
+          ],
+          [
+            "null required provider",
+            (x) => {
+              (x.adjustment[0] as Record<string, unknown>).p = null;
+            },
+            /invalid identifier/,
+          ],
+        ];
+        for (const [name, mutate, msg] of cases) {
+          const tables = goodTables();
+          mutate(tables);
+          const r = await refreshLedger(
+            t.db,
+            client(fakeShortQuery({ tables }).fetch, "lv"),
+            "lv",
+            TODAY,
+            new Date(),
+            s0,
+            { force: true },
+          );
+          expect(r.failed, name).toHaveLength(1);
+          expect(r.failed[0].error, name).toMatch(msg);
+          expect(await snapshot(), name).toEqual(good);
+        }
+        const m = await t.raw(
+          `SELECT status, fetched_at IS NOT NULL AS has FROM od_ledger_months WHERE office='lv'`,
+        );
+        expect(m[0]).toMatchObject({ status: "failed", has: true });
+      });
+
+      it("malformed AR rows are rejected and the last good report is preserved", async () => {
+        const row = (o: Record<string, unknown> = {}) => ({
+          PatNum: 1,
+          Bal_0_30: 10,
+          Bal_31_60: 0,
+          Bal_61_90: 0,
+          BalOver90: 5,
+          InsWoEst: null,
+          InsPayEst: null,
+          BalTotal: 15,
+          ...o,
+        });
+        let rows: Array<Record<string, unknown>> = [row()];
+        const fetch: FetchLike = async () => Response.json(rows);
+        const now = new Date("2026-12-23T12:00:00Z");
+        expect(
+          (
+            await refreshAr(t.db, client(fetch, "arv"), "arv", TODAY, now, {
+              refreshHours: 20,
+            })
+          ).status,
+        ).toBe("refreshed");
+        const good = await readAr(t.db, "arv");
+        expect(good.totals).toMatchObject({
+          patientPortion: 15,
+          insPayEst: 0,
+        });
+        const bads: Array<Record<string, unknown>> = [
+          (() => {
+            const r: Record<string, unknown> = row();
+            delete r.BalTotal;
+            return r;
+          })(),
+          row({ Bal_0_30: "abc" }),
+          row({ BalOver90: null }),
+          row({ PatNum: "x" }),
+          row({ Bal_31_60: Number.NaN }),
+        ];
+        for (const b of bads) {
+          rows = [row(), b];
+          const r = await refreshAr(
+            t.db,
+            client(fetch, "arv"),
+            "arv",
+            TODAY,
+            now,
+            { refreshHours: 20, force: true },
+          );
+          expect(r.status).toBe("failed");
+          const after = await readAr(t.db, "arv");
+          expect(after.totals).toEqual(good.totals);
+          expect(after.fetchedAt).toBe(good.fetchedAt);
+          expect(after.lastError).toMatch(/aging row 1/);
+        }
+      });
+
+      it("ledger upkeep becomes due and runs while a full sync is still running", async () => {
+        const office = "busy";
+        await runFullSync((await syncOffice(office)).ctx);
+        // A long full sync holds the one-at-a-time sync lane with a live lease.
+        const q = createQueue(t.db);
+        await q.enqueue(office, "full", PRIORITY.office, 3, "refresh");
+        const running = await q.claim("sync-worker", 3600);
+        expect(running?.office).toBe(office);
+        expect(await q.claim("other", 60)).toBeNull();
+        const tasks = createTaskQueue(t.db);
+        const ledgerFetch = fakeShortQuery({ tables: goodTables() });
+        const deps = {
+          db: t.db,
+          tasks,
+          offices: [
+            {
+              slug: office,
+              prefix: "BUSY",
+              name: "Busy",
+              status: "configured" as const,
+              credentials: { developerKey: "d", customerKey: "c" },
+            },
+          ],
+          sync,
+          report: s0,
+          tz: "America/New_York",
+          fetch: ledgerFetch.fetch,
+          now: () => new Date("2026-12-23T17:00:00Z"),
+          workerId: "report-worker",
+        };
+        const queued = await scheduleReportTasks(deps, { arCheck: false });
+        expect(queued).toContain(`ledger:${office}`);
+        // Deduplicated: scheduling again does not add a second job.
+        await scheduleReportTasks(deps, { arCheck: false });
+        const active = await tasks.active(office);
+        expect(active.filter((x) => x.kind === "ledger")).toHaveLength(1);
+        const results = await drainTasks(deps);
+        expect(results).toContainEqual({ kind: "ledger", office, ok: true });
+        expect(ledgerFetch.log.length).toBeGreaterThan(0);
+        const st = await t.raw(
+          `SELECT status, worker_id FROM jobs WHERE id = $1`,
+          [running?.id],
+        );
+        expect(st[0]).toMatchObject({
+          status: "running",
+          worker_id: "sync-worker",
+        });
+        expect(
+          (
+            await t.raw(
+              `SELECT status FROM od_ledger_months WHERE office = $1`,
+              [office],
+            )
+          )[0].status,
+        ).toBe("ok");
+        await q.complete(running?.id as number, "sync-worker", {});
+      });
     });
   },
 );

@@ -4,7 +4,8 @@
  * complete report and records the failure.
  */
 import { sql } from "drizzle-orm";
-import { num, round2 } from "@/lib/reports/normalize";
+import { round2 } from "@/lib/reports/normalize";
+import { validateAgingRow } from "@/server/reports/validate";
 import { odArAging, odArTrend } from "@/server/db/schema";
 import type { OdClient } from "@/server/od/client";
 import type { Db } from "@/server/sync/store";
@@ -33,15 +34,16 @@ export function sumAging(rows: Record<string, unknown>[]): ArTotals {
     insPayEst: 0,
     balTotal: 0,
   };
-  for (const r of rows) {
-    t.bal0_30 += num(r.Bal_0_30);
-    t.bal31_60 += num(r.Bal_31_60);
-    t.bal61_90 += num(r.Bal_61_90);
-    t.balOver90 += num(r.BalOver90);
-    t.insWoEst += num(r.InsWoEst);
-    t.insPayEst += num(r.InsPayEst);
-    t.balTotal += num(r.BalTotal);
-  }
+  rows.forEach((raw, i) => {
+    const r = validateAgingRow(raw, i);
+    t.bal0_30 += r.Bal_0_30;
+    t.bal31_60 += r.Bal_31_60;
+    t.bal61_90 += r.Bal_61_90;
+    t.balOver90 += r.BalOver90;
+    t.insWoEst += r.InsWoEst;
+    t.insPayEst += r.InsPayEst;
+    t.balTotal += r.BalTotal;
+  });
   const out = Object.fromEntries(
     Object.entries(t).map(([k, v]) => [k, round2(v)]),
   ) as Omit<ArTotals, "patientPortion">;

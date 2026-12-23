@@ -73,7 +73,12 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
   if (state.reportsDraining) return { skipped: true };
   state.reportsDraining = true;
   try {
+    const { getConfig } = await import("@/server/core");
+    const { report } = getConfig();
+    if (report.production && report.errors.length)
+      throw new Error("configuration invalid; report upkeep paused");
     const deps = await getReportDeps();
+    if (!deps.sync.enabled) return { skipped: true, disabled: true };
     const { scheduleReportTasks, drainTasks } = await import(
       "@/server/reports/worker"
     );
@@ -95,6 +100,8 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
 
 /** Schedule due offices, then drain the queue. Re-entrant calls are no-ops. */
 export const tick = createServerOnlyFn(async (reason: string) => {
+  // The report lane runs on its own: a long sync never delays report upkeep.
+  setTimeout(() => void reportTick(reason), 0);
   if (state.draining) return { skipped: true };
   state.draining = true;
   try {
@@ -105,7 +112,6 @@ export const tick = createServerOnlyFn(async (reason: string) => {
     const deps = await getDeps();
     if (!deps.settings.enabled) return { skipped: true, disabled: true };
     const { scheduleDue, drain } = await import("@/server/sync/runner");
-    setTimeout(() => void reportTick(reason), 0);
     const queued = await scheduleDue(deps);
     const results = await drain(deps);
     state.lastTickAt = new Date().toISOString();
@@ -146,6 +152,8 @@ export const startBackground = createServerOnlyFn(async () => {
   setTimeout(() => {
     void tick("boot");
     setInterval(() => void tick("interval"), s.tickSec * 1000).unref?.();
+    // Independent report interval (also fires while a sync tick is draining).
+    setInterval(() => void reportTick("interval"), s.tickSec * 1000).unref?.();
   }, s.bootDelaySec * 1000).unref?.();
 });
 

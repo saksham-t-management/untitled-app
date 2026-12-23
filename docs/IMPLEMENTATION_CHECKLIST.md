@@ -3,7 +3,7 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Awaiting secrets** · **Live-verified** · **Blocked** (platform constraint).
 Nothing is **Live-verified**. No Open Dental credentials have been supplied.
 
-Test run (stage 3): 22 test files, 200 tests passing (167 from stages 1–2, all retained, + 33 new). Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Client bundles for every changed page compile in the dev server without import-protection errors. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Application tables are never touched.
+Test run (stage 3 review fixes): 22 test files, 207 tests passing (200 from stages 1–3, all retained, + 7 regressions). Typecheck and lint clean for changed files. Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Client bundles for every changed page compile in the dev server without import-protection errors. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Application tables are never touched.
 
 ## Stage 1 — foundation
 
@@ -91,6 +91,18 @@ Regression tests (`src/server/sync/__tests__/sync.test.ts`, `src/server/od/__tes
 | No external calls | Page reads use stored rows and caches only | test counts fake Open Dental requests before/after reads | Controlled-tested |
 | Settings | `LEDGER_ENABLED`, `LEDGER_CURRENT_MONTH_MINUTES`, `LEDGER_PREVIOUS_MONTH_MINUTES`, `LEDGER_OLDER_MONTH_HOURS`, `LEDGER_RETAIN_YEARS`, `LEDGER_MAX_PAGES`, `AR_REFRESH_HOURS`, `AR_CHECK_HOURS` in manifest and `.env.example` | `src/lib/reportSettings.ts` | Implemented |
 
+## Stage 3 — review fixes
+
+| Finding | Fix | Status |
+|---|---|---|
+| Ledger/AR rows were coerced, so malformed values could become 0 | Every ledger row is validated before aggregation: required aliases present, valid calendar dates inside the month, non-negative integer provider IDs, 0/1 unearned flag, finite numeric amounts (numbers or numeric strings). Documented nullable case handled explicitly: MySQL `SUM()` over all-NULL inputs → 0. AR rows: `PatNum` integer; `Bal_0_30`, `Bal_31_60`, `Bal_61_90`, `BalOver90`, `BalTotal` required and finite; `InsWoEst`/`InsPayEst` documented nullable → 0. Any malformed row fails the refresh and the previous successful cache (ledger month rows and fetch time; AR totals, as-of and trend) is kept, with the error recorded | Implemented · Controlled-tested |
+| Unavailable raw resources showed as 0 in the provider report | Columns depending on an unavailable resource (procedurelogs → Production; adjustments → Adjustments; claimprocs → Write-off, Ins Income; paysplits → Pt / Unearned Income) are null, as are Tot Prod / Total Income / days worked / practice collections that depend on them. Selection totals propagate null; CSV writes `unavailable`; UI shows “—” with a banner. Retrieved-but-empty resources still give genuine zeros. Report format version bumped to 2 so cached views rebuild | Implemented · Controlled-tested |
+| Outstanding estimated insurance ignored received-but-underpaid claims | Outstanding = Σ(estimated − paid) over all claims in range, identical to the claim-row gap; carrier exposure and the overview total use the same figure | Implemented · Controlled-tested |
+| Report scheduling only ran when the sync lane was idle | The report lane is triggered before the sync re-entrancy check and has its own interval, so it runs while a long sync drains; external `/api/cron/tick` still wakes both lanes. Job deduplication, leases, heartbeats and the one-at-a-time sync lane are unchanged; report upkeep also respects `SYNC_ENABLED` and production configuration errors | Implemented · Controlled-tested (queue/worker level; the in-process timer itself is not unit-tested) |
+| Highest-value procedures were completed-only and net of discount | All statuses, ranked by gross ProcFee, with patient number, code, description, status, date and fee | Implemented · Controlled-tested |
+
+Regression tests: malformed ledger rows (missing alias, invalid date, unparseable and nonfinite amounts, invalid/null provider, invalid flag) and malformed AR rows each preserve the last good cache; unavailable vs genuinely empty paysplits/claimprocs/procedurelogs; null propagation through selection totals and CSV; partially paid and received-but-underpaid claims; ledger upkeep queued, deduplicated and executed while a full sync holds the sync lane; a planned procedure outranking a lower-value completed one.
+
 ## Known limitations
 - **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and falls back to a full rebuild.
 - **Deleted appointments, claims and payments** are not detectable through modified-since filters. They disappear at the next full rebuild (every 24 h by default). Deleted procedures, adjustments and claim procedures are handled by replacing the affected patients' histories.
@@ -100,6 +112,7 @@ Regression tests (`src/server/sync/__tests__/sync.test.ts`, `src/server/od/__tes
 - **Stage 3 field names** (e.g. `payType`, `confirmed`, `docCategory`, `ItemOrder`, `UnearnedType`, claim/plan fields, the Aging report columns) and the ShortQuery SQL follow Open Dental documentation and are exercised only against synthetic data.
 - **Raw-data reports** are bounded by what sync stores: procedure/claim histories cover the recent-activity roster, payments/splits the payment window, documents/notes/sheets a patient sample. Warnings say so; the ledger is the authoritative provider source once fetched.
 - **Views load a generation's rows into server memory** for all-time ranges. Fine for typical practices; very large practices may need database-side aggregation later.
+- **Visual review** of Stage 3 screens is still pending: no browser is available in this sandbox. Changed client modules compile in the dev server without import-protection errors.
 - **Live verification** of all Stage 2 and Stage 3 work, including these fixes, is still pending (no credentials).
 - **Screens** were not checked in a browser (no browser in this sandbox).
 

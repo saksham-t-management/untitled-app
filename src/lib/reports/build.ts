@@ -23,13 +23,15 @@ import {
   truthy,
 } from "@/lib/reports/normalize";
 import {
+  COLUMN_SOURCES,
+  MONEY_KEYS,
   buildProviderReport,
   type ProviderReport,
   providerDirectory,
   rawProviderDays,
 } from "@/lib/reports/provider";
 
-export const REPORT_FORMAT_VERSION = 1;
+export const REPORT_FORMAT_VERSION = 2;
 
 export type Range = { from: string | null; to: string | null };
 export type Bar = { label: string; value: number };
@@ -168,8 +170,10 @@ export type OfficeReport = {
       patNum: number | null;
       date: string | null;
       code: string;
+      description: string;
+      status: string;
       provider: string;
-      amount: number;
+      fee: number;
     }>;
   };
   finance: Section & FinanceReport;
@@ -297,9 +301,13 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
     return k === null || k === 0 ? "No operatory" : (ops.get(k) ?? `Op #${k}`);
   };
   const codes = new Map<number, string>();
+  const descripts = new Map<number, string>();
   for (const c of R("procedurecodes")) {
     const k = intKey(c.CodeNum);
-    if (k !== null) codes.set(k, str(c.ProcCode));
+    if (k !== null) {
+      codes.set(k, str(c.ProcCode));
+      descripts.set(k, str(c.Descript) || str(c.AbbrDesc));
+    }
   }
   const codeOf = (p: Row) =>
     str(p.procCode) ||
@@ -552,16 +560,25 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
       hidden: truthy(f.IsHidden),
       fees: feeCount.get(intKey(f.FeeSchedNum) ?? -1) ?? 0,
     })),
-    topProcedures: [...comp]
-      .sort((a, b) => net(b) - net(a))
+    // Across all statuses, ranked by gross ProcFee.
+    topProcedures: [...procs]
+      .sort(
+        (a, b) =>
+          num(b.ProcFee) - num(a.ProcFee) || num(a.ProcNum) - num(b.ProcNum),
+      )
       .slice(0, 15)
       .map((p) => ({
         procNum: intKey(p.ProcNum),
         patNum: intKey(p.PatNum),
         date: day(p.ProcDate),
         code: codeOf(p),
+        description:
+          str(p.descript) ||
+          descripts.get(intKey(p.CodeNum) ?? -1) ||
+          str(p.ProcDescript),
+        status: procStatus(p.ProcStatus),
         provider: provLabel(p.ProvNum),
-        amount: round2(net(p)),
+        fee: round2(num(p.ProcFee)),
       })),
   };
 
@@ -602,9 +619,10 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
     range: input.range,
     source: "raw",
     sourceAt: null,
+    unavailable: MONEY_KEYS.filter((k) => !ok(COLUMN_SOURCES[k])),
     warnings: rawMissing.length
       ? [
-          `Raw data is missing ${rawMissing.join(", ")}; affected columns are understated.`,
+          `Raw data unavailable for ${rawMissing.join(", ")}; dependent columns and totals are shown as unavailable, not zero.`,
         ]
       : [],
   });
@@ -613,7 +631,9 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
   const claims = R("claims");
   const cps = R("claimprocs");
   const claimCarrier = (c: Row) => carrierOfPlan(c.PlanNum);
-  const outstanding = claims.filter((c) => !/^r/i.test(str(c.ClaimStatus)));
+  // Outstanding estimate = estimated − paid on every claim (same as the row gap),
+  // including received claims that were underpaid.
+  const gapOf = (c: Row) => num(c.InsPayEst) - num(c.InsPayAmt);
   const estMonth = new Map<string, { estimated: number; received: number }>();
   for (const c of claims) {
     const m = month(c.DateService);
@@ -642,7 +662,7 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
       round2(claims.reduce((s, c) => s + num(c.InsPayAmt), 0)),
     ),
     outstandingEstimate: when(["claims"], () =>
-      round2(outstanding.reduce((s, c) => s + num(c.InsPayEst), 0)),
+      round2(claims.reduce((s, c) => s + gapOf(c), 0)),
     ),
     plans: when(["insplans"], () => R("insplans").length),
     carriers: when(["carriers"], () => R("carriers").length),
@@ -657,9 +677,9 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
     claimStatus: countBy(claims, (c) => str(c.ClaimStatus) || "Unknown"),
     lineStatus: countBy(cps, (c) => claimprocStatus(c.Status)),
     carrierExposure: sumBy(
-      outstanding,
+      claims,
       (c) => claimCarrier(c) || "Unresolved carrier",
-      (c) => num(c.InsPayEst) - num(c.InsPayAmt),
+      gapOf,
     )
       .sort((a, b) => b.value - a.value)
       .slice(0, 15),
@@ -681,7 +701,7 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
         billed: round2(num(c.ClaimFee)),
         estimated: round2(num(c.InsPayEst)),
         paid: round2(num(c.InsPayAmt)),
-        gap: round2(num(c.InsPayEst) - num(c.InsPayAmt)),
+        gap: round2(gapOf(c)),
       })),
     claimsAvailable: claims.length,
     plansTable: R("insplans")

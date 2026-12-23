@@ -79,24 +79,27 @@ export function providerCsv(
   selected: Set<number>,
 ): string {
   const out: unknown[][] = [[...PROVIDER_COLUMNS]];
+  type V = number | null;
+  /** Unavailable source data is written as "unavailable", never as 0. */
+  const c = (v: V) => (v === null ? "unavailable" : cents(v));
   const vals = (x: {
-    production: number;
-    adjustments: number;
-    writeoff: number;
-    totProd: number;
-    ptIncome: number;
-    unearned: number;
-    insIncome: number;
-    totalIncome: number;
+    production: V;
+    adjustments: V;
+    writeoff: V;
+    totProd: V;
+    ptIncome: V;
+    unearned: V;
+    insIncome: V;
+    totalIncome: V;
   }) => [
-    cents(x.production),
-    cents(x.adjustments),
-    cents(x.writeoff),
-    cents(x.totProd),
-    cents(x.ptIncome),
-    cents(x.unearned),
-    cents(x.insIncome),
-    cents(x.totalIncome),
+    c(x.production),
+    c(x.adjustments),
+    c(x.writeoff),
+    c(x.totProd),
+    c(x.ptIncome),
+    c(x.unearned),
+    c(x.insIncome),
+    c(x.totalIncome),
   ];
   for (const r of rows)
     if (selected.has(r.provNum)) out.push([r.label, ...vals(r)]);

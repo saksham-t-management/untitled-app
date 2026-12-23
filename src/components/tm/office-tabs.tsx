@@ -224,14 +224,15 @@ export function FinancialTab({ r }: { r: S<"financial"> }) {
           ]}
         />
         <DataTable<Top>
-          title="Highest-value completed procedures"
+          title="Highest-value procedures (all statuses, by fee)"
           rows={r.topProcedures}
           cols={[
             { label: "Patient #", cell: (x) => x.patNum ?? "—" },
-            { label: "Date", cell: (x) => x.date ?? "—" },
             { label: "Code", cell: (x) => x.code },
-            { label: "Provider", cell: (x) => x.provider },
-            { label: "Amount", cell: (x) => money(x.amount), right: true },
+            { label: "Description", cell: (x) => x.description },
+            { label: "Status", cell: (x) => x.status },
+            { label: "Date", cell: (x) => x.date ?? "—" },
+            { label: "Fee", cell: (x) => money(x.fee), right: true },
           ]}
         />
       </div>
@@ -488,8 +489,8 @@ export function ProviderTab({
       const label =
         r.rows.find((p) => p.provNum === x.provNum)?.label ?? `#${x.provNum}`;
       const row = m.get(x.month) ?? { month: x.month };
-      row[`${label} production`] = x.production;
-      row[`${label} pt income`] = x.ptIncome;
+      if (x.production !== null) row[`${label} production`] = x.production;
+      if (x.ptIncome !== null) row[`${label} pt income`] = x.ptIncome;
       m.set(x.month, row);
     }
     return [...m.values()];
@@ -521,6 +522,13 @@ export function ProviderTab({
           </span>
         )}
       </div>
+      {r.unavailable.length > 0 && (
+        <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs">
+          Unavailable columns (source data missing): {r.unavailable.join(", ")}.
+          They show “—” and “unavailable” in CSV, and dependent totals are
+          unavailable too.
+        </p>
+      )}
       {r.warnings.length > 0 && (
         <ul className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
           {r.warnings.map((w) => (
@@ -607,7 +615,7 @@ export function ProviderTab({
                       </TableCell>
                     ))}
                     <TableCell className="text-right text-[13px] tabular-nums">
-                      {r.daily ? x.daysWorked : "—"}
+                      {r.daily && x.daysWorked !== null ? x.daysWorked : "—"}
                     </TableCell>
                   </TableRow>
                 ))}

@@ -23,7 +23,20 @@ export type Money = {
   unearned: number;
   insIncome: number;
 };
+export type MoneyN = { [K in keyof Money]: number | null };
 export type LedgerDay = Money & { day: string; prov: number };
+/** Daily row as reported: unavailable columns are null. */
+export type DailyRow = MoneyN & { day: string; prov: number };
+
+/** Raw resource each provider-report column depends on. */
+export const COLUMN_SOURCES: Record<keyof Money, string> = {
+  production: "procedurelogs",
+  adjustments: "adjustments",
+  writeoff: "claimprocs",
+  insIncome: "claimprocs",
+  ptIncome: "paysplits",
+  unearned: "paysplits",
+};
 export type CheckDay = { day: string; amount: number };
 
 export type ProviderInfo = {
@@ -33,29 +46,31 @@ export type ProviderInfo = {
   order: number;
 };
 
-export type ProviderRow = Money & {
+export type ProviderRow = MoneyN & {
   provNum: number;
   label: string;
   hidden: boolean;
-  totProd: number;
-  totalIncome: number;
-  daysWorked: number;
+  totProd: number | null;
+  totalIncome: number | null;
+  daysWorked: number | null;
 };
 
 export type ProviderReport = {
   source: "ledger" | "raw";
   sourceAt: string | null;
   warnings: string[];
+  /** Columns whose source data is unavailable (shown as null, never 0). */
+  unavailable: Array<keyof Money>;
   range: { from: string | null; to: string | null };
   rows: ProviderRow[];
   totals: Omit<ProviderRow, "provNum" | "label" | "hidden">;
   monthly: Array<{
     month: string;
     provNum: number;
-    production: number;
-    ptIncome: number;
+    production: number | null;
+    ptIncome: number | null;
   }>;
-  daily: Array<LedgerDay> | null;
+  daily: Array<DailyRow> | null;
   insuranceChecks: number | null;
   practiceCollections: number | null;
 };
@@ -151,15 +166,23 @@ export function rawProviderDays(
   return [...m.values()];
 }
 
-const finish = (m: Money) => {
-  const out = zero();
-  for (const k of MONEY_KEYS) out[k] = round2(m[k]);
+const PROD_PARTS = ["production", "adjustments", "writeoff"] as const;
+const INCOME_PARTS = ["ptIncome", "unearned", "insIncome"] as const;
+
+/** Round, masking unavailable columns and any total that depends on them. */
+function finish(m: Money, un: Set<keyof Money>) {
+  const out = {} as MoneyN;
+  for (const k of MONEY_KEYS) out[k] = un.has(k) ? null : round2(m[k]);
   return {
     ...out,
-    totProd: round2(m.production + m.adjustments + m.writeoff),
-    totalIncome: round2(m.ptIncome + m.unearned + m.insIncome),
+    totProd: PROD_PARTS.some((k) => un.has(k))
+      ? null
+      : round2(m.production + m.adjustments + m.writeoff),
+    totalIncome: INCOME_PARTS.some((k) => un.has(k))
+      ? null
+      : round2(m.ptIncome + m.unearned + m.insIncome),
   };
-};
+}
 
 const active = (m: Money) => MONEY_KEYS.some((k) => Math.abs(m[k]) >= 0.005);
 
@@ -171,7 +194,9 @@ export function buildProviderReport(opts: {
   sourceAt: string | null;
   warnings?: string[];
   checks?: CheckDay[] | null;
+  unavailable?: Array<keyof Money>;
 }): ProviderReport {
+  const un = new Set(opts.unavailable ?? []);
   const dir = providerDirectory(opts.providers);
   const per = new Map<number, Money>();
   const worked = new Map<number, Set<string>>();
@@ -216,8 +241,8 @@ export function buildProviderReport(opts: {
         provNum: prov,
         label: info.label,
         hidden: info.hidden,
-        ...finish(m),
-        daysWorked: worked.get(prov)?.size ?? 0,
+        ...finish(m, un),
+        daysWorked: un.has("production") ? null : (worked.get(prov)?.size ?? 0),
       };
     })
     .sort((a, b) =>
@@ -242,40 +267,58 @@ export function buildProviderReport(opts: {
     warnings: opts.warnings ?? [],
     range: opts.range,
     rows,
-    totals: { ...finish(total), daysWorked: allDays.size },
+    unavailable: MONEY_KEYS.filter((k) => un.has(k)),
+    totals: {
+      ...finish(total, un),
+      daysWorked: un.has("production") ? null : allDays.size,
+    },
     monthly: [...monthly.values()]
       .map((x) => ({
         ...x,
-        production: round2(x.production),
-        ptIncome: round2(x.ptIncome),
+        production: un.has("production") ? null : round2(x.production),
+        ptIncome: un.has("ptIncome") ? null : round2(x.ptIncome),
       }))
       .sort((a, b) => a.month.localeCompare(b.month) || a.provNum - b.provNum),
     daily: short
       ? opts.days
           .filter((d) => active(d))
           .map((d) => {
-            const r = { ...d };
-            for (const k of MONEY_KEYS) r[k] = round2(d[k]);
+            const r: DailyRow = { ...d };
+            for (const k of MONEY_KEYS) r[k] = un.has(k) ? null : round2(d[k]);
             return r;
           })
           .sort((a, b) => a.day.localeCompare(b.day) || a.prov - b.prov)
       : null,
     insuranceChecks: checks === null ? null : round2(checks),
     practiceCollections:
-      checks === null ? null : round2(total.ptIncome + total.unearned + checks),
+      checks === null || un.has("ptIncome") || un.has("unearned")
+        ? null
+        : round2(total.ptIncome + total.unearned + checks),
   };
 }
 
-/** Totals over a provider selection (sum of the displayed, rounded rows). */
-export function selectionTotals(rows: ProviderRow[], selected: Set<number>) {
-  const t = { ...zero(), totProd: 0, totalIncome: 0 };
-  for (const r of rows) {
-    if (!selected.has(r.provNum)) continue;
-    for (const k of MONEY_KEYS) t[k] += r[k];
-    t.totProd += r.totProd;
-    t.totalIncome += r.totalIncome;
+/**
+ * Totals over a provider selection (sum of the displayed, rounded rows).
+ * A column that is unavailable in any selected row is unavailable in total.
+ */
+export function selectionTotals(
+  rows: ProviderRow[],
+  selected: Set<number>,
+): MoneyN & { totProd: number | null; totalIncome: number | null } {
+  const keys = [...MONEY_KEYS, "totProd", "totalIncome"] as const;
+  const t = {} as Record<(typeof keys)[number], number | null>;
+  for (const k of keys) {
+    let sum: number | null = 0;
+    for (const r of rows) {
+      if (!selected.has(r.provNum)) continue;
+      const v = r[k];
+      if (v === null) {
+        sum = null;
+        break;
+      }
+      sum += v;
+    }
+    t[k] = sum === null ? null : round2(sum);
   }
-  for (const k of [...MONEY_KEYS, "totProd", "totalIncome"] as const)
-    t[k] = round2(t[k]);
   return t;
 }

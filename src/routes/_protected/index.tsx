@@ -141,7 +141,7 @@ function GroupOverview({
         <Stat
           label="Outstanding est. insurance"
           value={money(totals.outstandingEstimate)}
-          hint="claims not yet received"
+          hint="estimated − paid, all claims"
         />
       </StatGrid>
       {totals.incompleteOffices.length > 0 && (

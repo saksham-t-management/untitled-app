@@ -318,9 +318,7 @@ export const odLedgerMonths = pgTable(
   {
     office: text("office").notNull(),
     month: text("month").notNull(),
-    status: text("status")
-      .$type<"ok" | "failed" | "truncated">()
-      .notNull(),
+    status: text("status").$type<"ok" | "failed" | "truncated">().notNull(),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }),
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     error: text("error"),
