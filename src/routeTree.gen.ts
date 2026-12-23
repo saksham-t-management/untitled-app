@@ -14,6 +14,7 @@ import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as IframeAuthRouteImport } from './routes/iframe-auth'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ProtectedIndexRouteImport } from './routes/_protected/index'
+import { Route as ProtectedEmailRouteImport } from './routes/_protected/email'
 import { Route as ProtectedPayrollRouteImport } from './routes/_protected/payroll'
 import { Route as ProtectedSettingsRouteImport } from './routes/_protected/settings'
 import { Route as ApiArAgingRouteImport } from './routes/api.ar-aging'
@@ -33,6 +34,8 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
 import { Route as ApiDailySnapshotSettingsRouteImport } from './routes/api.daily-snapshot.settings'
 import { Route as ApiDataChecksRunRouteImport } from './routes/api.data-checks.run'
+import { Route as ApiEmailEmailsRouteImport } from './routes/api.email.emails'
+import { Route as ApiEmailStateRouteImport } from './routes/api.email.state'
 import { Route as ApiMicrosoftActionRouteImport } from './routes/api.microsoft.$action'
 import { Route as ApiMicrosoftDirectoryRouteImport } from './routes/api.microsoft.directory'
 import { Route as ApiPayrollFreezeRouteImport } from './routes/api.payroll.freeze'
@@ -44,6 +47,7 @@ import { Route as ApiPlaybooksIdRouteImport } from './routes/api.playbooks.$id'
 import { Route as ApiPlaybooksMetricsRouteImport } from './routes/api.playbooks.metrics'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 import { Route as MicrosoftConnectTokenRouteImport } from './routes/microsoft.connect.$token'
+import { Route as ApiEmailEmailsIdRouteImport } from './routes/api.email.emails.$id'
 import { Route as ApiPlaybooksIdRunRouteImport } from './routes/api.playbooks.$id.run'
 
 const ProtectedRoute = ProtectedRouteImport.update({
@@ -68,6 +72,11 @@ const SignInRoute = SignInRouteImport.update({
 const ProtectedIndexRoute = ProtectedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => ProtectedRoute,
+} as any)
+const ProtectedEmailRoute = ProtectedEmailRouteImport.update({
+  id: '/email',
+  path: '/email',
   getParentRoute: () => ProtectedRoute,
 } as any)
 const ProtectedPayrollRoute = ProtectedPayrollRouteImport.update({
@@ -166,6 +175,16 @@ const ApiDataChecksRunRoute = ApiDataChecksRunRouteImport.update({
   path: '/run',
   getParentRoute: () => ApiDataChecksRoute,
 } as any)
+const ApiEmailEmailsRoute = ApiEmailEmailsRouteImport.update({
+  id: '/api/email/emails',
+  path: '/api/email/emails',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEmailStateRoute = ApiEmailStateRouteImport.update({
+  id: '/api/email/state',
+  path: '/api/email/state',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMicrosoftActionRoute = ApiMicrosoftActionRouteImport.update({
   id: '/$action',
   path: '/$action',
@@ -221,6 +240,11 @@ const MicrosoftConnectTokenRoute = MicrosoftConnectTokenRouteImport.update({
   path: '/microsoft/connect/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEmailEmailsIdRoute = ApiEmailEmailsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiEmailEmailsRoute,
+} as any)
 const ApiPlaybooksIdRunRoute = ApiPlaybooksIdRunRouteImport.update({
   id: '/run',
   path: '/run',
@@ -232,6 +256,7 @@ export interface FileRoutesByFullPath {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/email': typeof ProtectedEmailRoute
   '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
@@ -251,6 +276,8 @@ export interface FileRoutesByFullPath {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
+  '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
   '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
@@ -262,12 +289,14 @@ export interface FileRoutesByFullPath {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesByTo {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/email': typeof ProtectedEmailRoute
   '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
@@ -288,6 +317,8 @@ export interface FileRoutesByTo {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
+  '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
   '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
@@ -299,6 +330,7 @@ export interface FileRoutesByTo {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesById {
@@ -307,6 +339,7 @@ export interface FileRoutesById {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/_protected/email': typeof ProtectedEmailRoute
   '/_protected/payroll': typeof ProtectedPayrollRoute
   '/_protected/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
@@ -327,6 +360,8 @@ export interface FileRoutesById {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
+  '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
   '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
@@ -338,6 +373,7 @@ export interface FileRoutesById {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRouteTypes {
@@ -347,6 +383,7 @@ export interface FileRouteTypes {
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/email'
     | '/payroll'
     | '/settings'
     | '/api/ar-aging'
@@ -366,6 +403,8 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/emails'
+    | '/api/email/state'
     | '/api/microsoft/$action'
     | '/api/microsoft/directory'
     | '/api/payroll/freeze'
@@ -377,12 +416,14 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/email'
     | '/payroll'
     | '/settings'
     | '/api/ar-aging'
@@ -403,6 +444,8 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/emails'
+    | '/api/email/state'
     | '/api/microsoft/$action'
     | '/api/microsoft/directory'
     | '/api/payroll/freeze'
@@ -414,6 +457,7 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
   id:
     | '__root__'
@@ -421,6 +465,7 @@ export interface FileRouteTypes {
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/_protected/email'
     | '/_protected/payroll'
     | '/_protected/settings'
     | '/api/ar-aging'
@@ -441,6 +486,8 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/emails'
+    | '/api/email/state'
     | '/api/microsoft/$action'
     | '/api/microsoft/directory'
     | '/api/payroll/freeze'
@@ -452,6 +499,7 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
   fileRoutesById: FileRoutesById
 }
@@ -474,6 +522,8 @@ export interface RootRouteChildren {
   MicrosoftApprovedRoute: typeof MicrosoftApprovedRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronTickRoute: typeof ApiCronTickRoute
+  ApiEmailEmailsRoute: typeof ApiEmailEmailsRouteWithChildren
+  ApiEmailStateRoute: typeof ApiEmailStateRoute
   ApiPayrollFreezeRoute: typeof ApiPayrollFreezeRoute
   ApiPayrollPeriodsRoute: typeof ApiPayrollPeriodsRoute
   ApiPayrollReportRoute: typeof ApiPayrollReportRoute
@@ -518,6 +568,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof ProtectedIndexRouteImport
+      parentRoute: typeof ProtectedRoute
+    }
+    '/_protected/email': {
+      id: '/_protected/email'
+      path: '/email'
+      fullPath: '/email'
+      preLoaderRoute: typeof ProtectedEmailRouteImport
       parentRoute: typeof ProtectedRoute
     }
     '/_protected/payroll': {
@@ -653,6 +710,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDataChecksRunRouteImport
       parentRoute: typeof ApiDataChecksRoute
     }
+    '/api/email/emails': {
+      id: '/api/email/emails'
+      path: '/api/email/emails'
+      fullPath: '/api/email/emails'
+      preLoaderRoute: typeof ApiEmailEmailsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/email/state': {
+      id: '/api/email/state'
+      path: '/api/email/state'
+      fullPath: '/api/email/state'
+      preLoaderRoute: typeof ApiEmailStateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/microsoft/$action': {
       id: '/api/microsoft/$action'
       path: '/$action'
@@ -730,6 +801,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MicrosoftConnectTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/email/emails/$id': {
+      id: '/api/email/emails/$id'
+      path: '/$id'
+      fullPath: '/api/email/emails/$id'
+      preLoaderRoute: typeof ApiEmailEmailsIdRouteImport
+      parentRoute: typeof ApiEmailEmailsRoute
+    }
     '/api/playbooks/$id/run': {
       id: '/api/playbooks/$id/run'
       path: '/run'
@@ -741,6 +819,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface ProtectedRouteChildren {
+  ProtectedEmailRoute: typeof ProtectedEmailRoute
   ProtectedPayrollRoute: typeof ProtectedPayrollRoute
   ProtectedSettingsRoute: typeof ProtectedSettingsRoute
   ProtectedIndexRoute: typeof ProtectedIndexRoute
@@ -748,6 +827,7 @@ interface ProtectedRouteChildren {
 }
 
 const ProtectedRouteChildren: ProtectedRouteChildren = {
+  ProtectedEmailRoute: ProtectedEmailRoute,
   ProtectedPayrollRoute: ProtectedPayrollRoute,
   ProtectedSettingsRoute: ProtectedSettingsRoute,
   ProtectedIndexRoute: ProtectedIndexRoute,
@@ -821,6 +901,18 @@ const ApiPlaybooksRouteWithChildren = ApiPlaybooksRoute._addFileChildren(
   ApiPlaybooksRouteChildren,
 )
 
+interface ApiEmailEmailsRouteChildren {
+  ApiEmailEmailsIdRoute: typeof ApiEmailEmailsIdRoute
+}
+
+const ApiEmailEmailsRouteChildren: ApiEmailEmailsRouteChildren = {
+  ApiEmailEmailsIdRoute: ApiEmailEmailsIdRoute,
+}
+
+const ApiEmailEmailsRouteWithChildren = ApiEmailEmailsRoute._addFileChildren(
+  ApiEmailEmailsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   ProtectedRoute: ProtectedRouteWithChildren,
   HealthzRoute: HealthzRoute,
@@ -840,6 +932,8 @@ const rootRouteChildren: RootRouteChildren = {
   MicrosoftApprovedRoute: MicrosoftApprovedRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronTickRoute: ApiCronTickRoute,
+  ApiEmailEmailsRoute: ApiEmailEmailsRouteWithChildren,
+  ApiEmailStateRoute: ApiEmailStateRoute,
   ApiPayrollFreezeRoute: ApiPayrollFreezeRoute,
   ApiPayrollPeriodsRoute: ApiPayrollPeriodsRoute,
   ApiPayrollReportRoute: ApiPayrollReportRoute,

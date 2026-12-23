@@ -159,7 +159,14 @@ export const handleMsAction = createServerOnlyFn(
         case "check":
           if (!Number.isInteger(id))
             return json(400, { error: "mailboxId required" });
-          return json(200, await svc.checkMailbox(g.deps, g.who, id));
+          {
+            // Queues background work (coalesced); no Microsoft request here.
+            const { requestMailboxCheck } = await import("@/server/ms/mail");
+            const r = await requestMailboxCheck(g.deps, g.who, id);
+            const { kickMail } = await import("@/server/sync/runtime");
+            kickMail();
+            return json(202, r);
+          }
         default:
           return json(404, { error: "Unknown action." });
       }
@@ -303,3 +310,53 @@ export const handleMsApproved = createServerOnlyFn(async (request: Request) => {
     );
   }
 });
+
+// ---------- Email page (stored data only; never calls Microsoft) ----------
+
+export const handleEmailState = createServerOnlyFn(async (request: Request) => {
+  const g = await guard(request);
+  if ("res" in g) return g.res;
+  try {
+    const { emailState } = await import("@/server/ms/email");
+    return json(200, await emailState(g.deps, g.who));
+  } catch (e) {
+    return errorResponse(e);
+  }
+});
+
+export const handleEmailList = createServerOnlyFn(async (request: Request) => {
+  const g = await guard(request);
+  if ("res" in g) return g.res;
+  const u = new URL(request.url);
+  const mb = u.searchParams.get("mailbox");
+  if (mb && mb !== "all" && !/^\d{1,9}$/.test(mb))
+    return json(400, { error: "mailbox must be a mailbox id or all" });
+  try {
+    const { listEmails } = await import("@/server/ms/email");
+    const r = await listEmails(g.deps, g.who, {
+      mailboxId: mb && mb !== "all" ? Number(mb) : null,
+      q: (u.searchParams.get("q") ?? "").slice(0, 300),
+    });
+    if (!r) return json(404, { error: "Not found." });
+    return json(200, r);
+  } catch (e) {
+    return errorResponse(e);
+  }
+});
+
+export const handleEmailDetail = createServerOnlyFn(
+  async (request: Request, id: string) => {
+    const g = await guard(request);
+    if ("res" in g) return g.res;
+    if (!/^\d{1,15}$/.test(id)) return json(404, { error: "Not found." });
+    try {
+      const { getEmail } = await import("@/server/ms/email");
+      const r = await getEmail(g.deps, g.who, Number(id));
+      // Missing and not-visible are indistinguishable.
+      if (!r) return json(404, { error: "Not found." });
+      return json(200, r);
+    } catch (e) {
+      return errorResponse(e);
+    }
+  },
+);

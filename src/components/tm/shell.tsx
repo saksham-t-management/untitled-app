@@ -219,14 +219,9 @@ export function TmShell({
               <Link to="/payroll" search={search} className={chip}>
                 Payroll
               </Link>
-              <button
-                type="button"
-                className={chip}
-                disabled
-                title="Arrives in a later stage"
-              >
+              <Link to="/email" search={search} className={chip}>
                 Email
-              </button>
+              </Link>
               <Link to="/settings" search={search} className={chip}>
                 Settings
               </Link>

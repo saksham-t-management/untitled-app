@@ -9,7 +9,14 @@ describe("Microsoft 365 entry-point guards", () => {
   const handlers = src.split("export const ").slice(1);
   const get = (n: string) => handlers.find((h) => h.startsWith(`${n} `)) ?? "";
   it("every /api handler runs the viewer + platform access guard", () => {
-    for (const n of ["handleMsStatus", "handleMsAction", "handleMsDirectory"])
+    for (const n of [
+      "handleMsStatus",
+      "handleMsAction",
+      "handleMsDirectory",
+      "handleEmailState",
+      "handleEmailList",
+      "handleEmailDetail",
+    ])
       expect(get(n), n).toMatch(/await guard\(request\)/);
     expect(src).toMatch(
       /resolveViewer\(request\.headers\)[\s\S]*requireAppAccess\("read"\)/,
@@ -26,6 +33,32 @@ describe("Microsoft 365 entry-point guards", () => {
     expect(root).toMatch(/"\/microsoft\/approved"/);
     expect(root).toMatch(/startsWith\("\/microsoft\/connect\/"\)/);
     expect(root).toMatch(/getAuthState\(\)/); // the guard itself stays
+  });
+  it("email page handlers read stored data only and hide inaccessible messages", () => {
+    for (const n of [
+      "handleEmailState",
+      "handleEmailList",
+      "handleEmailDetail",
+    ])
+      expect(get(n), n).not.toMatch(
+        /ms\/mail"|syncMailbox|mailRead|openMailbox|fetch\(/,
+      );
+    expect(get("handleEmailDetail")).toMatch(/404, \{ error: "Not found\." \}/);
+    expect(readFileSync("src/server/ms/email.ts", "utf8")).not.toMatch(
+      /mailRead|openMailbox|graphGet|fetch\(/,
+    );
+  });
+  it("the mail gateway only issues GET and never logs bodies or tokens", () => {
+    const m = readFileSync("src/server/ms/mail.ts", "utf8");
+    expect(m).toMatch(/method: "GET"/);
+    expect(m).not.toMatch(
+      /method: "(POST|PATCH|PUT|DELETE)"|\/(send|move|copy)\b/,
+    );
+    expect(m).not.toMatch(/console\.[a-z]+\(/);
+  });
+  it("Check now only queues background work", () => {
+    expect(get("handleMsAction")).toMatch(/requestMailboxCheck[\s\S]*kickMail/);
+    expect(get("handleMsAction")).not.toMatch(/checkMailbox\(/);
   });
   it("flow cookies are HttpOnly, SameSite=Lax, path-scoped and Secure in production", () => {
     const c = flowCookie({ name: "tm_msf_1", value: "v", maxAge: 900 }, true);

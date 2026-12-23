@@ -154,7 +154,9 @@ export function MicrosoftPanel() {
         }));
       if (p.action === "check")
         setMsg(
-          r.ok ? "Mailbox reachable." : `Check failed: ${String(r.error)}`,
+          r.coalesced
+            ? "A check is already queued for this mailbox."
+            : "Check queued; it runs in the background.",
         );
       void refresh();
     },

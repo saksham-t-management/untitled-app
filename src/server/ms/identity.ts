@@ -21,6 +21,7 @@ export type MsDeps = {
   settings: MsSettings;
   fetch: FetchLike;
   now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
 };
 export const nowOf = (d: MsDeps) => (d.now ? d.now() : new Date());
 

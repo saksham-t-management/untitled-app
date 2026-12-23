@@ -45,9 +45,16 @@ export async function fakeMicrosoft() {
     }>
   >();
   const accessTokens = new Map<string, Account>();
-  const calls = { token: 0, refresh: 0, graph: 0 };
+  const calls = { token: 0, refresh: 0, graph: 0, mail: 0 };
   let n = 0;
   let nextTokenError: Record<string, unknown> | null = null;
+  // Inbox per account object id; delta positions are indexes into this list.
+  const inbox = new Map<string, Record<string, unknown>[]>();
+  const mailLog: string[] = [];
+  let mailHook:
+    | ((url: string) => Promise<Response | undefined> | Response | undefined)
+    | null = null;
+  let pageSize = 3;
   let badSignature = false;
 
   const idToken = async (a: Account, nonce: string, audience = CLIENT_ID) =>
@@ -143,6 +150,64 @@ export async function fakeMicrosoft() {
       const path = url.slice(GRAPH.length);
       const delegated = accessTokens.get(bearer);
       const tenant = appTokens.get(bearer);
+      const md =
+        /^\/(me|users\/([^/]+))\/mailFolders(?:\/inbox|\('([^']+)'\))\/messages\/delta$/i.exec(
+          decodeURIComponent(u.pathname.slice(new URL(GRAPH).pathname.length)),
+        );
+      if (md) {
+        if ((init?.method ?? "GET") !== "GET") return json(405, {});
+        calls.mail++;
+        mailLog.push(url);
+        const hooked = await mailHook?.(url);
+        if (hooked) return hooked;
+        let oid: string | undefined;
+        if (md[1] === "me") oid = delegated?.oid;
+        else if (tenant) oid = decodeURIComponent(md[2]).toLowerCase();
+        if (!oid) return json(401, {});
+        const all = inbox.get(oid) ?? [];
+        const self = md[1] === "me" ? "/me" : `/users/${oid}`;
+        const linkBase = `${GRAPH}${self}/mailFolders('AAMkADinboxFolderId0001')/messages/delta`;
+        const skip = u.searchParams.get("$skiptoken");
+        const dtok = u.searchParams.get("$deltatoken");
+        let start = 0;
+        let end = all.length;
+        let since: string | null = null;
+        if (skip) {
+          const [a, b, s2] = skip.split("_");
+          start = Number(a);
+          end = Number(b);
+          since = s2 && s2 !== "x" ? s2 : null;
+        } else if (dtok) {
+          const [a, s2] = dtok.split("_");
+          start = Number(a);
+          since = s2 && s2 !== "x" ? s2 : null;
+        } else {
+          const m = /receivedDateTime ge (\S+)/.exec(
+            u.searchParams.get("$filter") ?? "",
+          );
+          since = m ? m[1] : null;
+        }
+        const slice = all.slice(start, end);
+        const keep = (x: Record<string, unknown>) =>
+          !since ||
+          x["@removed"] !== undefined ||
+          String(x.receivedDateTime) >= since;
+        // Walk raw entries so positions stay exact.
+        const page: Record<string, unknown>[] = [];
+        let i = 0;
+        for (; i < slice.length && page.length < pageSize; i++)
+          if (keep(slice[i])) page.push(slice[i]);
+        const nextStart = start + i;
+        if (slice.slice(i).some(keep))
+          return json(200, {
+            value: page,
+            "@odata.nextLink": `${linkBase}?$skiptoken=${nextStart}_${end}_${since ?? "x"}`,
+          });
+        return json(200, {
+          value: page,
+          "@odata.deltaLink": `${linkBase}?$deltatoken=${end}_${since ?? "x"}`,
+        });
+      }
       if (path.startsWith("/me")) {
         if (!delegated)
           return json(401, { error: { code: "InvalidAuthenticationToken" } });
@@ -229,5 +294,16 @@ export async function fakeMicrosoft() {
       badSignature = v;
     },
     refreshTokens: () => [...refresh.keys()],
+    /** Append entries to an account's Inbox (Graph message JSON). */
+    deliver(oid: string, ...msgs: Record<string, unknown>[]) {
+      inbox.set(oid, [...(inbox.get(oid) ?? []), ...msgs]);
+    },
+    setMailHook(h: typeof mailHook) {
+      mailHook = h;
+    },
+    setPageSize(n: number) {
+      pageSize = n;
+    },
+    mailLog,
   };
 }

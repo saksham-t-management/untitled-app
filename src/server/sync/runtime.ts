@@ -11,6 +11,9 @@ type G = typeof globalThis & {
     lastOpsAt?: string | null;
     lastOpsError?: string | null;
     lastArCheckAt?: number;
+    mailDraining?: boolean;
+    lastMailAt?: string | null;
+    lastMailError?: string | null;
   };
 };
 const g = globalThis as G;
@@ -94,14 +97,6 @@ export const opsTick = createServerOnlyFn(async (reason: string) => {
     const { report } = getConfig();
     if (report.production && report.errors.length)
       throw new Error("configuration invalid; report operations paused");
-    // Microsoft 365 directory upkeep (independent of Open Dental; failures are recorded, not thrown).
-    try {
-      const { getMsDeps } = await import("@/server/ms/runtime");
-      const { msTick } = await import("@/server/ms/service");
-      await msTick(await getMsDeps());
-    } catch (e) {
-      console.error(`[ms] tick failed: ${(e as Error).message}`);
-    }
     const deps = await getOpsDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
     const { opsStep } = await import("@/server/stage4/ops");
@@ -152,11 +147,42 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
   }
 });
 
+/**
+ * Microsoft 365 lane: directory refresh + Inbox sync. Independent of Open
+ * Dental (runs even with SYNC_ENABLED=false) and of anyone being signed in.
+ */
+export const mailLaneTick = createServerOnlyFn(async (reason: string) => {
+  if (state.mailDraining) return { skipped: true };
+  state.mailDraining = true;
+  try {
+    const { getConfig } = await import("@/server/core");
+    const { report } = getConfig();
+    if (report.production && report.errors.length)
+      throw new Error("configuration invalid; mail sync paused");
+    const { getMsDeps } = await import("@/server/ms/runtime");
+    const d = await getMsDeps();
+    if (!d.settings.configured) return { skipped: true, notConfigured: true };
+    const { mailTick } = await import("@/server/ms/mail");
+    const r = await mailTick(d, { workerId });
+    state.lastMailAt = new Date().toISOString();
+    state.lastMailError = null;
+    return { reason, ...r };
+  } catch (e) {
+    // Message only: never bodies, tokens, URLs or headers.
+    state.lastMailError = (e as Error).message.slice(0, 200);
+    console.error(`[mail] tick failed: ${state.lastMailError}`);
+    return { error: state.lastMailError };
+  } finally {
+    state.mailDraining = false;
+  }
+});
+
 /** Schedule due offices, then drain the queue. Re-entrant calls are no-ops. */
 export const tick = createServerOnlyFn(async (reason: string) => {
   // The report lane runs on its own: a long sync never delays report upkeep.
   setTimeout(() => void reportTick(reason), 0);
   setTimeout(() => void opsTick(reason), 0);
+  setTimeout(() => void mailLaneTick(reason), 0);
   if (state.draining) return { skipped: true };
   state.draining = true;
   try {
@@ -203,6 +229,11 @@ export const startBackground = createServerOnlyFn(async () => {
   if (!process.env.DATABASE_URL) return;
   const { parseSyncSettings } = await import("@/lib/syncSettings");
   const s = parseSyncSettings(process.env).settings;
+  // Mail lane starts at boot regardless of Open Dental sync; checks every 15 s, polls per MAIL_POLL_SECONDS.
+  setTimeout(() => {
+    void mailLaneTick("boot");
+    setInterval(() => void mailLaneTick("interval"), 15000).unref?.();
+  }, s.bootDelaySec * 1000).unref?.();
   if (!s.enabled) return;
   setTimeout(() => {
     void tick("boot");
@@ -212,6 +243,10 @@ export const startBackground = createServerOnlyFn(async () => {
     // Stage 4 operations check every minute in practice time (independent lane).
     setInterval(() => void opsTick("interval"), 60000).unref?.();
   }, s.bootDelaySec * 1000).unref?.();
+});
+
+export const kickMail = createServerOnlyFn(() => {
+  setTimeout(() => void mailLaneTick("check now"), 0);
 });
 
 export const kick = createServerOnlyFn(() => {

@@ -17,7 +17,9 @@ export type TaskKind =
   | "capture"
   | "playbook"
   | "freeze"
-  | "check";
+  | "check"
+  | "mail"
+  | "msdir";
 /** Report upkeep lane (per office). */
 export const TASK_KINDS: TaskKind[] = [
   "views",

@@ -170,7 +170,20 @@ export const msMessages = pgTable(
     subject: text("subject"),
     fromAddress: text("from_address"),
     fromName: text("from_name"),
-    toAddresses: jsonb("to_addresses").$type<string[]>().notNull().default([]),
+    toAddresses: jsonb("to_addresses")
+      .$type<Array<{ name: string | null; address: string | null }>>()
+      .notNull()
+      .default([]),
+    ccAddresses: jsonb("cc_addresses")
+      .$type<Array<{ name: string | null; address: string | null }>>()
+      .notNull()
+      .default([]),
+    categories: jsonb("categories").$type<string[]>().notNull().default([]),
+    webLink: text("web_link"),
+    /** Newest message text (quoted history separated). */
+    bodyNewest: text("body_newest"),
+    bodyQuoted: text("body_quoted"),
+    bodyWasHtml: boolean("body_was_html").notNull().default(false),
     receivedAt: ts("received_at"),
     bodyPreview: text("body_preview"),
     bodyText: text("body_text"),
@@ -210,6 +223,8 @@ export const msReadAudit = pgTable(
       () => msMessages.id,
     ),
     action: text("action").notNull(),
+    status: text("status"),
+    itemCount: integer("item_count"),
     createdAt: created(),
   },
   (t) => [index("ms_read_audit_at_idx").on(t.createdAt)],
@@ -267,3 +282,31 @@ export const msPatientIndex = pgTable(
     index("ms_patient_index_patient_idx").on(t.office, t.patNum),
   ],
 );
+
+/**
+ * Per-mailbox Inbox delta position (server-side only). Continuation links are
+ * checkpointed after every page; an import is complete only when a delta link
+ * was reached.
+ */
+export const msMailboxSync = pgTable("ms_mailbox_sync", {
+  mailboxId: integer("mailbox_id")
+    .primaryKey()
+    .references(() => msMailboxes.id, { onDelete: "cascade" }),
+  state: text("state")
+    .$type<
+      "new" | "importing" | "incomplete" | "complete" | "error" | "reconnect"
+    >()
+    .notNull(),
+  initialComplete: boolean("initial_complete").notNull().default(false),
+  backfillFrom: ts("backfill_from"),
+  nextLink: text("next_link"),
+  deltaLink: text("delta_link"),
+  pagesImported: integer("pages_imported").notNull().default(0),
+  messagesImported: integer("messages_imported").notNull().default(0),
+  resets: integer("resets").notNull().default(0),
+  lastAttemptAt: ts("last_attempt_at"),
+  lastOkAt: ts("last_ok_at"),
+  retryAfter: ts("retry_after"),
+  lastError: text("last_error"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

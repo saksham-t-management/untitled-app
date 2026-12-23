@@ -3,8 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 5B): 31 test files, 293 tests passing (279 from stages 1–5A, all retained, + 14 new Stage 5B tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for every changed file; `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`). Dev server: `/api/microsoft*` answer 401 signed out and 405 for wrong methods; `/microsoft/connect/<token>` and `/microsoft/approved` are public pages that say "not set up" while Microsoft credentials are absent.
+Test run (stage 5C): 32 test files, 310 tests passing (293 from stages 1–5B, all retained, + 17 new Stage 5C tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for every changed file; `tsc --noEmit` reports only the platform's visual-editor config. Dev server: `/api/email/*` answer 401 signed out; the Email page and component compile.
 
+Previous run (stage 5B): 31 files, 293 tests.
 Previous run (stage 5A): 29 files, 279 tests.
 Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
 
@@ -289,6 +290,42 @@ Stage 5B tests: `src/server/ms/__tests__/ms.test.ts` (10: settings/defaults/over
 
 Known limitations (5B): the refresh-token key is derived from MS_CLIENT_SECRET, so rotating that secret makes every personal mailbox "Reconnect required"; disconnecting the organization stops use in the app but the approval itself must be withdrawn in Microsoft Entra; the connect/disconnect UI was compiled but not viewed in a browser; nothing has been tried against a real Microsoft tenant.
 
+## Stage 5C — Inbox synchronization and the Email page
+
+Nothing is **Live-tested** (no Microsoft credentials) and nothing is **Browser-tested** (no browser in this sandbox). Sync behaviour was exercised against the simulated Graph, extended with Inbox delta paging, delta/skip tokens, `@removed` entries, drafts, injected 410/429/500/403 responses and mid-job mailbox removal.
+
+| Requirement | Implementation | Implemented | Controlled-tested | Browser-tested | Live-tested |
+|---|---|---|---|---|---|
+| **Read policy** | | | | | |
+| One gateway: mailbox resolved from Postgres (active; personal with owner; organization only while its tenant is connected and matches MS_TENANT_ID); path built server-side (`/me` delegated, `/users/<stored directory id>` application); that mailbox's own authorization; disabled/removed refused before any request | `openMailbox` in `src/server/ms/mail.ts` | Yes | Yes | n/a | No |
+| GET only; continuation links must be on the configured Graph origin and path and address this mailbox's Inbox delta (`/me` or the stored user ID; `inbox` or the folder ID Graph substitutes); foreign links refused without a request | `mailRead`, `validContinuation` | Yes | Yes | n/a | No |
+| Every request audited: mailbox, operation, time, status, returned count | `ms_read_audit` (`status`, `item_count` added in migration `0007`) | Yes | Yes | n/a | No |
+| No send/move/mark/modify/delete anywhere; OAuth token exchanges stay in `identity.ts` | `mail.ts`; guard test | Yes | Yes | n/a | n/a |
+| **Background sync** | | | | | |
+| Durable `jobs` rows (kinds `mail`, `msdir`): leases with per-page heartbeat, dedupe = one active job per mailbox, restart recovery, coalesced Check now | `mailTick`, `queueMailboxCheck`, `requestMailboxCheck` | Yes | Yes | n/a | No |
+| Polls due mailboxes every MAIL_POLL_SECONDS; directory every DIRECTORY_REFRESH_HOURS; lane starts at boot (independent of Open Dental sync), runs without anyone signed in, and also wakes on the authenticated `/api/cron/tick` | `mailLaneTick`, `startBackground`, `tick` in `runtime.ts` | Yes | Yes (lane function; timers not unit-tested) | n/a | No |
+| Page loads read stored data only; Check now queues work (HTTP 202) | `src/server/ms/email.ts`, `handleMsAction` | Yes | Yes (zero Graph requests asserted) | No | n/a |
+| Initial Inbox delta from MAIL_BACKFILL_DAYS (`receivedDateTime ge`), requested fields, `odata.maxpagesize=50`, text bodies, ImmutableId | `initialDeltaUrl`, `PREFER` | Yes | Yes | n/a | No |
+| Follow nextLink to deltaLink; each page's messages and continuation stored in one transaction; ≤100 pages per round, then visible "incomplete" and continued later; complete only when a delta link is reached; failures leave the import "incomplete", never "complete" | `syncMailbox` | Yes | Yes | n/a | No |
+| Drafts and `@removed` ignored; duplicates deduplicated per mailbox; stored copies kept when Microsoft moves/removes mail; the same message in two mailboxes is two per-mailbox rows, each with its own visibility | `ON CONFLICT (mailbox_id, graph_id) DO NOTHING` | Yes | Yes | n/a | No |
+| 410 resets the delta position and re-imports (deduplicated); 429/503/504 honor Retry-After (≤10 s retried, longer defers the job and the mailbox until then); bounded retries for transient errors | `mailRead`, `syncMailbox`, `dueMailboxes` | Yes | Yes | n/a | No |
+| Permanent delegated failure → mailbox "Reconnect required", no further requests; one failing mailbox never stops the others; logs contain no bodies, tokens, URLs or authorization headers | `syncMailbox`, `mailTick`, `mailLaneTick` | Yes | Yes | n/a | No |
+| **Normalization** | | | | | |
+| Headers (message/conversation IDs), sender, To/Cc, subject, plain text body, categories, attachment flag, safe Outlook link (https Outlook hosts only), timestamps, mailbox identity | `normalizeGraphMessage`, `safeWebLink` | Yes | Yes | n/a | No |
+| HTML → text without rendering or fetching (scripts/styles/comments removed, entities decoded, lists/paragraphs kept) | `htmlToText` | Yes | Yes | n/a | n/a |
+| Newest message vs quoted history: "On … wrote:", "Original Message", Outlook From/Sent/To/Subject (with or without separator), `>` quoted runs | `splitQuoted` | Yes | Yes | n/a | n/a |
+| Attachments: presence only; no download, text or analysis | — | Yes | Yes | n/a | n/a |
+| **Email page** | | | | | |
+| Header Email link enabled; desktop: inbox, reader, assistant panel; narrow screens: Inbox / Email / Agent tabs | `src/routes/_protected/email.tsx`, `src/components/tm/email.tsx` | Yes | No (compiles) | No | n/a |
+| Inbox: all or one visible mailbox; every search word must match subject, body or sender; ~250 ms debounce; newest first, ≤200 rows plus total; sender, subject, local time, attachment marker, preview; 20 s polling while visible; first-import progress, oldest successful check, failed mailbox names; empty/loading/error states | `InboxList`, `listEmails`, `emailState` | Yes | Server side | No | n/a |
+| Reader: sender, To, Cc, subject, local time, attachment flag, newest text, expandable quoted history, safe "Open in Outlook"; 404 with no metadata for missing or private messages; suggested questions pass the open email to the assistant panel (assistant itself is Stage 5D) | `Reader`, `getEmail`, `handleEmailDetail` | Yes | Server side | No | n/a |
+| APIs: `GET /api/email/state`, `GET /api/email/emails?mailbox=&q=`, `GET /api/email/emails/<id>`; Stage 5B routes kept | `src/services/apiMs.ts` | Yes | Yes | n/a | n/a |
+| Not built (by instruction): the email assistant (Stage 5D) | — | No | — | — | — |
+
+Stage 5C tests: `src/server/ms/__tests__/mail.test.ts` (14: HTML→text, quoted-history splitting, Graph mapping/drafts/@removed/safe links, directory job, multi-page delta with restart and bounded round, incremental/duplicate/@removed retention, 410 reset, Retry-After short and long, partial import and failing-mailbox isolation, coalesced Check now permissions, visibility on state/list/search/count/detail with zero Graph requests, foreign continuation and mid-job removal refusals, revoked authorization, not configured); `src/services/__tests__/guardsMs.test.ts` (+3: stored-data-only email handlers and 404, GET-only gateway without logging, Check now queues).
+
+Known limitations (5C): stored bodies are capped at 500,000 characters; quoted-history detection is heuristic (unusual reply formats stay in the newest text); the 15-second mail lane timer and boot start were not exercised end-to-end here; no real tenant has been synchronized; the Email page was not viewed in a browser.
+
 ### Stage 4 tests (controlled)
 
 `src/server/stage4/__tests__/snapshot.test.ts` (16), `ops.test.ts` (13), `delivery.test.ts` (17), `src/services/__tests__/guards4.test.ts` (3): working days and DST; prior-year overrides; totals/averages/projections and zero denominators; sorting and CSV; one-page PDF content; first-completed-appointment counts; scheduled-production discounts, units, estimates and preference; prior-year production; stored-data-only reads; cutoff preparation, retry window, regular-read fallback, saved stability, live override, delayed capture after restart, reclaimed abandoned job; payroll boundaries, freeze wait/stale offices, unique concurrent freezes, ineligible/late captures, missed freezes, comparisons, calendar changes; morning layout, lanes, blockouts, fallback columns, privacy, retry and skip rules; recipients, cadence, retries and duplicate-send prevention; missed-schedule recovery; SnapShot `[DATA INCOMPLETE]` delivery; payroll delivered once per frozen period; reconciliation findings; copy-check classification; overlapping-run prevention.
@@ -318,7 +355,7 @@ Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` an
 - **Members/recipients**: the creator's email comes from the platform sign-in. In development open-access mode there is no account email, so schedules cannot be created there.
 
 ## Not built yet (later stages, not claimed)
-Inbox synchronization, the AI email assistant (chat) and patient indexing of email (Stage 5C+, not started). Microsoft 365 connections and email storage are Stage 5B (above).
+The AI email assistant (chat, Stage 5D) and patient indexing of email (not started). Microsoft 365 connections (5B) and inbox synchronization with the Email page (5C) are above.
 
 ## Configuration you need to add (then restart)
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).
