@@ -42,9 +42,12 @@ export const handleHealth = createServerOnlyFn(async (request: Request) => {
     body.offices = loc.offices.map((o) => ({
       slug: o.slug,
       status: o.status,
-      publishedAt: o.snapshot?.publishedAt ?? null,
+      label: o.sync?.label ?? null,
+      health: o.sync?.health ?? null,
+      publishedAt: o.sync?.snapshot?.publishedAt ?? null,
     }));
     body.configErrors = report.errors;
+    if (loc.dbError) body.dbError = loc.dbError;
   }
   return json(healthy ? 200 : 503, body);
 });
@@ -78,3 +81,141 @@ export const handleAuthReplaced = createServerOnlyFn(
     });
   },
 );
+
+const dbFailure = (e: unknown) => {
+  console.error("[db]", (e as Error).message);
+  return json(500, {
+    error: "Database unavailable; this is not the same as having no snapshot.",
+  });
+};
+
+const wantsRefresh = (url: URL) =>
+  /^(1|true|yes)$/i.test(url.searchParams.get("refresh") ?? "");
+
+export const handleSync = createServerOnlyFn(async (request: Request) => {
+  const { resolveViewer } = await import("@/server/core");
+  const v = await resolveViewer(request.headers);
+  if (!v.ok) return json(v.status, { error: v.error });
+  const { collectStatuses } = await import("@/server/sync/status");
+  const { runtimeState } = await import("@/server/sync/runtime");
+  try {
+    const offices = await collectStatuses();
+    const { lastTickAt, lastTickError, draining } = runtimeState();
+    return json(200, {
+      offices,
+      worker: { lastTickAt, lastTickError, draining },
+    });
+  } catch (e) {
+    return dbFailure(e);
+  }
+});
+
+export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
+  const { resolveViewer, audit } = await import("@/server/core");
+  const v = await resolveViewer(request.headers);
+  if (!v.ok) return json(v.status, { error: v.error });
+  const url = new URL(request.url);
+  const slug = url.searchParams.get("location");
+  if (!slug) return json(400, { error: "location is required" });
+  const { collectStatuses, requestRefresh, snapshotDetail } = await import(
+    "@/server/sync/status"
+  );
+  try {
+    let refresh: Awaited<ReturnType<typeof requestRefresh>> | null = null;
+    const statuses = await collectStatuses();
+    const status = statuses.find((s) => s.slug === slug);
+    if (!status) return json(404, { error: "Unknown location" });
+    if (wantsRefresh(url)) {
+      refresh = await requestRefresh({ office: slug });
+      await audit("sync_refresh", {
+        email: v.email,
+        headers: request.headers,
+        detail: { office: slug },
+      });
+    }
+    const detail = await snapshotDetail(slug);
+    const current = refresh
+      ? ((await collectStatuses()).find((s) => s.slug === slug) ?? status)
+      : status;
+    if (!detail) {
+      const reason =
+        current.keys === "pending"
+          ? "Office is awaiting Open Dental keys; it is not fetched."
+          : current.keys === "error"
+            ? `Configuration error: ${current.configError}`
+            : current.activity !== "idle"
+              ? `No snapshot yet; pull is ${current.activity}${current.queuePosition ? ` (position ${current.queuePosition})` : ""}.`
+              : current.lastError
+                ? `No snapshot yet; last attempt failed: ${current.lastError}`
+                : "No snapshot yet; the first pull has not run.";
+      return json(503, {
+        error: "No snapshot",
+        reason,
+        status: current,
+        refresh,
+      });
+    }
+    return json(200, { status: current, ...detail, refresh });
+  } catch (e) {
+    return dbFailure(e);
+  }
+});
+
+export const handleOverview = createServerOnlyFn(async (request: Request) => {
+  const { resolveViewer, audit } = await import("@/server/core");
+  const v = await resolveViewer(request.headers);
+  if (!v.ok) return json(v.status, { error: v.error });
+  const url = new URL(request.url);
+  const { collectStatuses, requestRefresh } = await import(
+    "@/server/sync/status"
+  );
+  try {
+    let refresh = null;
+    if (wantsRefresh(url)) {
+      refresh = await requestRefresh({});
+      await audit("sync_refresh_all", {
+        email: v.email,
+        headers: request.headers,
+      });
+    }
+    const offices = await collectStatuses();
+    return json(200, {
+      offices: offices.map(({ snapshot, ...s }) => ({
+        ...s,
+        snapshot: snapshot
+          ? {
+              generationId: snapshot.generationId,
+              publishedAt: snapshot.publishedAt,
+              complete: snapshot.complete,
+              counts: snapshot.counts,
+              findingCount: snapshot.findings.length,
+            }
+          : null,
+      })),
+      refresh,
+    });
+  } catch (e) {
+    return dbFailure(e);
+  }
+});
+
+/** External scheduler entry: Authorization: Bearer <SYNC_CRON_SECRET>. */
+export const handleCronTick = createServerOnlyFn(async (request: Request) => {
+  const secret = process.env.SYNC_CRON_SECRET?.trim();
+  if (!secret) return json(404, { error: "Not configured" });
+  const got = (request.headers.get("authorization") ?? "").replace(
+    /^Bearer\s+/i,
+    "",
+  );
+  const { timingSafeEqual, createHash } = await import("node:crypto");
+  const h = (s: string) => createHash("sha256").update(s).digest();
+  if (!timingSafeEqual(h(got), h(secret)))
+    return json(401, { error: "Unauthorized" });
+  const { getConfig } = await import("@/server/core");
+  const { report } = getConfig();
+  if (report.production && report.errors.length)
+    return json(503, { error: "Server configuration is invalid." });
+  const { tick } = await import("@/server/sync/runtime");
+  void tick("cron");
+  return json(202, { accepted: true });
+});

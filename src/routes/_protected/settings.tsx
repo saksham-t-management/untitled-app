@@ -69,7 +69,8 @@ function SettingsPage() {
                 <th className="py-1 pr-3">Purpose</th>
                 <th className="py-1 pr-3">Type</th>
                 <th className="py-1 pr-3">Default</th>
-                <th className="py-1 pr-3">Stage 1</th>
+                <th className="py-1 pr-3">Validation</th>
+                <th className="py-1 pr-3">Status</th>
                 <th className="py-1">Set?</th>
               </tr>
             </thead>
@@ -87,6 +88,7 @@ function SettingsPage() {
                       {m.secret ? "Secret" : "Setting"}
                     </td>
                     <td className="py-1 pr-3 font-mono text-xs">{m.default}</td>
+                    <td className="py-1 pr-3 text-xs">{m.validation}</td>
                     <td className="py-1 pr-3">{m.stage1}</td>
                     <td className="py-1">
                       {m.name.includes("<PREFIX>")
@@ -104,6 +106,10 @@ function SettingsPage() {
           </table>
         </div>
       </Panel>
+      <p className="mt-2 text-xs text-[var(--tm-muted)]">
+        Changes to any of these take effect after the app restarts. Secret
+        values are never displayed.
+      </p>
       {data && data.perOffice.length > 0 && (
         <Panel title="Per-office keys" className="mt-3">
           {data.perOffice.map((o) => (

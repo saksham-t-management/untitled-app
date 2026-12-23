@@ -1,0 +1,229 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { fakeOd, syntheticPractice } from "@/server/sync/__tests__/fakeOd";
+import { OdClient, OdError } from "@/server/od/client";
+import { validateShortQuery } from "@/server/od/readonly";
+
+const BASE = "https://od.test/api/v1";
+const AUTH_A = "ODFHIR devA/custA";
+const AUTH_B = "ODFHIR devB/custB";
+const mk = (
+  fetch: ReturnType<typeof fakeOd>["fetch"],
+  office = "a",
+  extra: Partial<ConstructorParameters<typeof OdClient>[0]> = {},
+) =>
+  new OdClient({
+    office,
+    developerKey: office === "a" ? "devA" : "devB",
+    customerKey: office === "a" ? "custA" : "custB",
+    baseUrl: BASE,
+    fetch,
+    retryBaseMs: 1,
+    ...extra,
+  });
+
+describe("read-only enforcement", () => {
+  it("accepts a single SELECT and rejects writes, comments, separators", () => {
+    expect(
+      validateShortQuery(
+        "SELECT PatNum FROM patient WHERE LName = 'O''Brien; DROP'",
+      ).ok,
+    ).toBe(true);
+    for (const bad of [
+      "DELETE FROM patient",
+      "SELECT 1; SELECT 2",
+      "SELECT 1 -- x",
+      "SELECT 1 /* x */",
+      "SELECT 1 # x",
+      "SELECT * INTO OUTFILE '/tmp/x' FROM patient",
+      "UPDATE patient SET LName='x'",
+      "SELECT 'unterminated",
+      "WITH x AS (SELECT 1) SELECT * FROM x",
+      "  ",
+    ])
+      expect(validateShortQuery(bad).ok, bad).toBe(false);
+  });
+  it("refuses non-GET methods and invalid ShortQuery before any network call", async () => {
+    const f = fakeOd({ tenants: { [AUTH_A]: {} } });
+    const c = mk(f.fetch);
+    await expect(
+      c.request("PUT", "/patients/1", {}, { LName: "x" }),
+    ).rejects.toMatchObject({ kind: "readonly" });
+    await expect(
+      c.shortQuery("SELECT 1; DELETE FROM patient"),
+    ).rejects.toMatchObject({ kind: "readonly" });
+    // @ts-expect-error write methods are not even typed
+    await expect(c.request("POST", "/patients")).rejects.toMatchObject({
+      kind: "readonly",
+    });
+    expect(f.log).toHaveLength(0);
+  });
+  it("requires an explicit office and never serializes credentials", () => {
+    expect(
+      () =>
+        new OdClient({
+          office: "",
+          developerKey: "d",
+          customerKey: "c",
+          baseUrl: BASE,
+        }),
+    ).toThrow();
+    expect(JSON.stringify(mk(fakeOd({ tenants: {} }).fetch))).not.toContain(
+      "devA",
+    );
+  });
+});
+
+describe("pagination", () => {
+  it("uses Limit<=100/Offset until a short page", async () => {
+    const data = {
+      patients: Array.from({ length: 250 }, (_, i) => ({ PatNum: i + 1 })),
+    };
+    const f = fakeOd({ tenants: { [AUTH_A]: data } });
+    const c = mk(f.fetch);
+    const it = c.pages("/patients", {}, { limit: 500 });
+    let rows = 0;
+    let r = await it.next();
+    while (!r.done) {
+      rows += r.value.length;
+      r = await it.next();
+    }
+    expect(rows).toBe(250);
+    expect(r.value).toEqual({ truncated: false, pages: 3, rows: 250 });
+    expect(
+      f.log.map((l) => [l.params.get("Limit"), l.params.get("Offset")]),
+    ).toEqual([
+      ["100", "0"],
+      ["100", "100"],
+      ["100", "200"],
+    ]);
+  });
+  it("flags caps as truncated", async () => {
+    const data = {
+      patients: Array.from({ length: 250 }, (_, i) => ({ PatNum: i + 1 })),
+    };
+    const c = mk(fakeOd({ tenants: { [AUTH_A]: data } }).fetch);
+    const it = c.pages("/patients", {}, { cap: 200 });
+    let r = await it.next();
+    while (!r.done) r = await it.next();
+    expect(r.value.truncated).toBe(true);
+  });
+  it("a failed page throws with pagesFetched instead of returning a partial result", async () => {
+    const data = {
+      patients: Array.from({ length: 250 }, (_, i) => ({ PatNum: i + 1 })),
+    };
+    const f = fakeOd({
+      tenants: { [AUTH_A]: data },
+      fail: (q) =>
+        q.params.get("Offset") === "100"
+          ? new Response("boom", { status: 400 })
+          : undefined,
+    });
+    const it = mk(f.fetch).pages("/patients");
+    await it.next();
+    await expect(it.next()).rejects.toMatchObject({
+      kind: "bad_request",
+      pagesFetched: 1,
+    });
+  });
+  it("classifies refused and malformed replies", async () => {
+    const f = fakeOd({
+      tenants: { [AUTH_A]: syntheticPractice() },
+      fail: (q) =>
+        q.path === "/claims"
+          ? new Response("{oops", { status: 200 })
+          : undefined,
+    });
+    await expect(mk(f.fetch, "b").list("/patients")).rejects.toMatchObject({
+      kind: "refused",
+    });
+    await expect(mk(f.fetch).list("/claims")).rejects.toMatchObject({
+      kind: "malformed",
+    });
+  });
+});
+
+describe("retries, timeouts, cancellation", () => {
+  it("retries transient 5xx/429 then succeeds", async () => {
+    let calls = 0;
+    const f = fakeOd({
+      tenants: { [AUTH_A]: { providers: [{ ProvNum: 1 }] } },
+      fail: () =>
+        calls++ < 2
+          ? new Response("busy", { status: calls === 1 ? 503 : 429 })
+          : undefined,
+    });
+    expect(await mk(f.fetch).list("/providers")).toHaveLength(1);
+    expect(calls).toBe(3);
+  });
+  it("does not retry 400", async () => {
+    let calls = 0;
+    const f = fakeOd({
+      tenants: { [AUTH_A]: {} },
+      fail: () => (calls++, new Response("no", { status: 400 })),
+    });
+    await expect(mk(f.fetch).list("/x")).rejects.toBeInstanceOf(OdError);
+    expect(calls).toBe(1);
+  });
+  it("times out", async () => {
+    const f = fakeOd({ tenants: { [AUTH_A]: { providers: [] } }, delayMs: 50 });
+    await expect(
+      mk(f.fetch, "a", { timeoutMs: 10, retries: 0 }).list("/providers"),
+    ).rejects.toMatchObject({
+      kind: "timeout",
+    });
+  });
+  it("cancels", async () => {
+    const ctrl = new AbortController();
+    const f = fakeOd({ tenants: { [AUTH_A]: { providers: [] } }, delayMs: 50 });
+    const p = mk(f.fetch, "a", { signal: ctrl.signal }).list("/providers");
+    ctrl.abort();
+    await expect(p).rejects.toMatchObject({ kind: "cancelled" });
+  });
+});
+
+describe("office credentials and concurrency", () => {
+  it("uses each office's own credentials", async () => {
+    const f = fakeOd({
+      tenants: {
+        [AUTH_A]: { providers: [{ ProvNum: 1 }] },
+        [AUTH_B]: { providers: [{ ProvNum: 2 }, { ProvNum: 3 }] },
+      },
+    });
+    expect(await mk(f.fetch, "a").list("/providers")).toHaveLength(1);
+    expect(await mk(f.fetch, "b").list("/providers")).toHaveLength(2);
+    expect(f.log.map((l) => l.auth)).toEqual([AUTH_A, AUTH_B]);
+  });
+  it("caps at 4 in-flight per office, with independent office queues", async () => {
+    const fA = fakeOd({
+      tenants: { [AUTH_A]: { providers: [] } },
+      delayMs: 20,
+    });
+    const fB = fakeOd({
+      tenants: { [AUTH_B]: { providers: [] } },
+      delayMs: 20,
+    });
+    const a = mk(fA.fetch, "conc-a");
+    a.toJSON();
+    const ca = new OdClient({
+      office: "conc-a",
+      developerKey: "devA",
+      customerKey: "custA",
+      baseUrl: BASE,
+      fetch: fA.fetch,
+    });
+    const cb = new OdClient({
+      office: "conc-b",
+      developerKey: "devB",
+      customerKey: "custB",
+      baseUrl: BASE,
+      fetch: fB.fetch,
+    });
+    await Promise.all([
+      ...Array.from({ length: 12 }, () => ca.list("/providers")),
+      ...Array.from({ length: 12 }, () => cb.list("/providers")),
+    ]);
+    expect(fA.maxInFlight).toBe(4);
+    expect(fB.maxInFlight).toBe(4);
+  });
+});

@@ -6,10 +6,12 @@ import {
 } from "@tanstack/react-router";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  fmtTime,
   Panel,
-  Pill,
+  SyncPills,
   TmShell,
   useAppState,
+  useSyncStatus,
   validateRangeSearch,
 } from "@/components/tm/shell";
 import { REPORTING_OFFICES } from "@/lib/offices";
@@ -23,6 +25,7 @@ function HomePage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const { data, isLoading } = useAppState();
+  const sync = useSyncStatus();
   const offices = data?.locations?.offices ?? [];
 
   if (offices.length === 1)
@@ -59,6 +62,7 @@ function HomePage() {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
         {offices.map((o) => {
           const ref = REPORTING_OFFICES.find((r) => r.slug === o.slug);
+          const s = sync.data?.offices.find((x) => x.slug === o.slug) ?? o.sync;
           return (
             <Link
               key={o.slug}
@@ -67,30 +71,42 @@ function HomePage() {
               search={search}
             >
               <Panel className="h-full hover:border-[var(--tm-brand)]">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold">{o.name}</p>
-                    <p className="font-mono text-xs text-[var(--tm-muted)]">
-                      {o.slug}
-                      {ref ? ` · ${ref.code}` : ""}
-                    </p>
-                  </div>
-                  {o.status === "configured" ? (
-                    <Pill tone="ok">Connected</Pill>
-                  ) : o.status === "pending" ? (
-                    <Pill tone="warn">Pending</Pill>
-                  ) : (
-                    <Pill tone="bad">Config error</Pill>
-                  )}
-                </div>
-                <p className="mt-3 text-xs text-[var(--tm-muted)]">
-                  {o.error ??
-                    (o.snapshot
-                      ? `Snapshot ${o.snapshot.complete ? "complete" : "incomplete"} · pulled ${new Date(o.snapshot.publishedAt).toLocaleString()}`
-                      : o.status === "pending"
-                        ? "Awaiting Open Dental keys."
-                        : "No data pulled yet.")}
+                <p className="font-semibold">{o.name}</p>
+                <p className="mb-2 font-mono text-xs text-[var(--tm-muted)]">
+                  {o.slug}
+                  {ref ? ` · ${ref.code}` : ""}
                 </p>
+                {s ? (
+                  <SyncPills s={s} />
+                ) : (
+                  <span className="text-xs text-[var(--tm-muted)]">
+                    Status unavailable
+                  </span>
+                )}
+                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-[var(--tm-muted)]">
+                  {o.error ? (
+                    <dd className="col-span-2 text-red-600">{o.error}</dd>
+                  ) : o.status === "pending" ? (
+                    <dd className="col-span-2">
+                      Awaiting Open Dental keys; not fetched.
+                    </dd>
+                  ) : (
+                    <>
+                      <dt>Last success</dt>
+                      <dd className="font-mono">{fmtTime(s?.lastSuccessAt)}</dd>
+                      <dt>Next due</dt>
+                      <dd className="font-mono">{fmtTime(s?.nextDue)}</dd>
+                      {s?.lastError && (
+                        <dd
+                          className="col-span-2 truncate text-red-600"
+                          title={s.lastError}
+                        >
+                          {s.lastError}
+                        </dd>
+                      )}
+                    </>
+                  )}
+                </dl>
               </Panel>
             </Link>
           );
@@ -98,7 +114,7 @@ function HomePage() {
       </div>
       <p className="mt-4 text-xs text-[var(--tm-muted)]">
         Group totals and charts arrive with the reporting stage; nothing is
-        shown until real data is synced.
+        shown until reports are calculated from synced data.
       </p>
     </TmShell>
   );

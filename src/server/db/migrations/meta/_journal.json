@@ -8,6 +8,20 @@
       "when": 1798016782380,
       "tag": "0000_flaky_logan",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798018006106,
+      "tag": "0001_milky_robin_chapel",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798018010907,
+      "tag": "0002_sync_guards",
+      "breakpoints": true
     }
   ]
 }

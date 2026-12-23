@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSignOut } from "@/hooks/useAuth";
 import {
   type DateRange,
@@ -10,7 +10,8 @@ import {
   resolvePreset,
 } from "@/lib/dates";
 import { cn } from "@/lib/utils";
-import { getAppState } from "@/services/appService";
+import type { OfficeSyncStatus } from "@/lib/syncTypes";
+import { getAppState, getSyncStatus, refreshSync } from "@/services/appService";
 
 export type RangeSearch = { preset?: PresetId; from?: string; to?: string };
 
@@ -28,6 +29,62 @@ export function validateRangeSearch(s: Record<string, unknown>): RangeSearch {
 
 export function useAppState() {
   return useQuery({ queryKey: ["app-state"], queryFn: () => getAppState() });
+}
+
+/** Polls operational sync status; reloads app data when a publication changes. */
+export function useSyncStatus() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["sync-status"],
+    queryFn: () => getSyncStatus(),
+    refetchInterval: (query) =>
+      query.state.data?.offices.some((o) => o.activity !== "idle")
+        ? 3000
+        : 30000,
+  });
+  const sig = q.data?.offices
+    .map((o) => `${o.slug}:${o.snapshot?.generationId ?? ""}`)
+    .join("|");
+  const prev = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (sig === undefined) return;
+    if (prev.current !== undefined && prev.current !== sig) {
+      void qc.invalidateQueries({ queryKey: ["app-state"] });
+      void qc.invalidateQueries({ queryKey: ["snapshot-detail"] });
+    }
+    prev.current = sig;
+  }, [sig, qc]);
+  return q;
+}
+
+export function fmtTime(v: string | null | undefined) {
+  return v ? new Date(v).toLocaleString() : "never";
+}
+
+export function SyncPills({ s }: { s: OfficeSyncStatus }) {
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {s.label === "pending" && (
+        <Pill tone="warn">Pending — awaiting keys</Pill>
+      )}
+      {s.label === "config-error" && <Pill tone="bad">Config error</Pill>}
+      {s.label === "keys-configured" && (
+        <Pill tone="muted">Keys configured</Pill>
+      )}
+      {s.label === "verified" && <Pill tone="ok">Verified</Pill>}
+      {s.activity === "queued" && (
+        <Pill tone="muted">Queued #{s.queuePosition}</Pill>
+      )}
+      {s.activity === "running" && <Pill tone="warn">Running…</Pill>}
+      {s.health === "ok" && <Pill tone="ok">Up to date</Pill>}
+      {s.health === "stale" && <Pill tone="warn">Stale</Pill>}
+      {s.health === "incomplete" && <Pill tone="warn">Incomplete</Pill>}
+      {s.health === "failed" && <Pill tone="bad">Last pull failed</Pill>}
+      {s.health === "none" && s.keys === "configured" && (
+        <Pill tone="muted">No snapshot yet</Pill>
+      )}
+    </span>
+  );
 }
 
 export function rangeOf(s: RangeSearch, tz?: string): DateRange {
@@ -120,6 +177,27 @@ export function TmShell({
   const tz = locs?.timezone;
   const range = rangeOf(search, tz);
   const current = locs?.offices.find((o) => o.slug === office);
+  const qc = useQueryClient();
+  const sync = useSyncStatus();
+  const curSync = sync.data?.offices.find((o) => o.slug === office);
+  const [notice, setNotice] = useState<string | null>(null);
+  const refresh = useMutation({
+    mutationFn: () => refreshSync({ data: { office } }),
+    onSuccess: (r) => {
+      setNotice(
+        r.queued.length
+          ? `Queued ${r.queued.length} office${r.queued.length > 1 ? "s" : ""} for refresh.`
+          : r.skipped.length
+            ? `Not fetched: ${r.skipped.map((x) => `${x.office} (${x.reason})`).join(", ")}.`
+            : "No configured offices to refresh.",
+      );
+      void qc.invalidateQueries({ queryKey: ["sync-status"] });
+    },
+    onError: (e) => setNotice(`Refresh failed: ${(e as Error).message}`),
+  });
+  const busy = office
+    ? curSync && curSync.activity !== "idle"
+    : sync.data?.offices.some((o) => o.activity !== "idle");
 
   useEffect(() => {
     if (data && !data.viewer.ok && data.viewer.status === 401)
@@ -242,28 +320,71 @@ export function TmShell({
                 {current
                   ? current.status === "configured"
                     ? "Open Dental API"
-                    : "not connected"
+                    : current.status === "pending"
+                      ? "awaiting keys"
+                      : "configuration error"
                   : "all offices"}
               </span>
               <span>
                 Pulled:{" "}
                 <span className="font-mono">
-                  {current?.snapshot
-                    ? new Date(current.snapshot.publishedAt).toLocaleString()
-                    : "never"}
+                  {office
+                    ? fmtTime(curSync?.snapshot?.publishedAt)
+                    : fmtTime(
+                        sync.data?.offices
+                          .map((o) => o.snapshot?.publishedAt ?? "")
+                          .sort()
+                          .at(-1) || null,
+                      )}
                 </span>
               </span>
               <button
                 type="button"
                 className={chip}
-                disabled
-                title="Data sync arrives in stage 2"
+                disabled={
+                  refresh.isPending ||
+                  (!!office && current?.status !== "configured")
+                }
+                title={
+                  office && current?.status !== "configured"
+                    ? "This office has no valid Open Dental keys"
+                    : office
+                      ? "Queue this office at the front"
+                      : "Queue all configured offices"
+                }
+                onClick={() => refresh.mutate()}
               >
-                Refresh
+                {refresh.isPending
+                  ? "Queuing…"
+                  : busy
+                    ? "Refreshing…"
+                    : "Refresh"}
               </button>
             </span>
           </div>
         </header>
+        {notice && (
+          <p className="mb-3 flex items-center justify-between rounded-md border border-[var(--tm-border)] bg-[var(--tm-card)] px-3 py-2 text-xs">
+            <span>{notice}</span>
+            <button
+              type="button"
+              className="text-[var(--tm-muted)]"
+              onClick={() => setNotice(null)}
+            >
+              Dismiss
+            </button>
+          </p>
+        )}
+        {locs?.dbError && (
+          <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs">
+            {locs.dbError}
+          </p>
+        )}
+        {sync.error && (
+          <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs">
+            Sync status unavailable: {(sync.error as Error).message}
+          </p>
+        )}
         {error && (
           <Panel>
             <p className="text-red-600">

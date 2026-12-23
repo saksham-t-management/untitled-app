@@ -135,9 +135,16 @@ function toInt(v: unknown): number | null {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function toDate(v: unknown): string | null {
-  if (typeof v !== "string" || !v || v.startsWith("0001-01-01")) return null;
-  return v;
+/** Indexed reporting date: YYYY-MM-DD (raw JSON keeps the full timestamp). */
+export function toDate(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.trim());
+  if (!m || m[1] === "0001") return null;
+  const iso = `${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso
+    ? iso
+    : null;
 }
 
 /**

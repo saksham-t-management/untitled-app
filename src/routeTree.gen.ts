@@ -17,8 +17,12 @@ import { Route as ProtectedIndexRouteImport } from './routes/_protected/index'
 import { Route as ProtectedSettingsRouteImport } from './routes/_protected/settings'
 import { Route as ApiLocationsRouteImport } from './routes/api.locations'
 import { Route as ApiMeRouteImport } from './routes/api.me'
+import { Route as ApiOverviewRouteImport } from './routes/api.overview'
+import { Route as ApiSnapshotRouteImport } from './routes/api.snapshot'
+import { Route as ApiSyncRouteImport } from './routes/api.sync'
 import { Route as ProtectedOfficeSlugRouteImport } from './routes/_protected/office.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 
 const ProtectedRoute = ProtectedRouteImport.update({
@@ -60,6 +64,21 @@ const ApiMeRoute = ApiMeRouteImport.update({
   path: '/api/me',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOverviewRoute = ApiOverviewRouteImport.update({
+  id: '/api/overview',
+  path: '/api/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSnapshotRoute = ApiSnapshotRouteImport.update({
+  id: '/api/snapshot',
+  path: '/api/snapshot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSyncRoute = ApiSyncRouteImport.update({
+  id: '/api/sync',
+  path: '/api/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProtectedOfficeSlugRoute = ProtectedOfficeSlugRouteImport.update({
   id: '/office/$slug',
   path: '/office/$slug',
@@ -68,6 +87,11 @@ const ProtectedOfficeSlugRoute = ProtectedOfficeSlugRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCronTickRoute = ApiCronTickRouteImport.update({
+  id: '/api/cron/tick',
+  path: '/api/cron/tick',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTrpcSplatRoute = ApiTrpcSplatRouteImport.update({
@@ -84,8 +108,12 @@ export interface FileRoutesByFullPath {
   '/settings': typeof ProtectedSettingsRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/overview': typeof ApiOverviewRoute
+  '/api/snapshot': typeof ApiSnapshotRoute
+  '/api/sync': typeof ApiSyncRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/tick': typeof ApiCronTickRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
 }
 export interface FileRoutesByTo {
@@ -95,9 +123,13 @@ export interface FileRoutesByTo {
   '/settings': typeof ProtectedSettingsRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/overview': typeof ApiOverviewRoute
+  '/api/snapshot': typeof ApiSnapshotRoute
+  '/api/sync': typeof ApiSyncRoute
   '/': typeof ProtectedIndexRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/tick': typeof ApiCronTickRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
 }
 export interface FileRoutesById {
@@ -109,9 +141,13 @@ export interface FileRoutesById {
   '/_protected/settings': typeof ProtectedSettingsRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/overview': typeof ApiOverviewRoute
+  '/api/snapshot': typeof ApiSnapshotRoute
+  '/api/sync': typeof ApiSyncRoute
   '/_protected/': typeof ProtectedIndexRoute
   '/_protected/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/tick': typeof ApiCronTickRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
 }
 export interface FileRouteTypes {
@@ -124,8 +160,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/api/locations'
     | '/api/me'
+    | '/api/overview'
+    | '/api/snapshot'
+    | '/api/sync'
     | '/office/$slug'
     | '/api/auth/$'
+    | '/api/cron/tick'
     | '/api/trpc/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -135,9 +175,13 @@ export interface FileRouteTypes {
     | '/settings'
     | '/api/locations'
     | '/api/me'
+    | '/api/overview'
+    | '/api/snapshot'
+    | '/api/sync'
     | '/'
     | '/office/$slug'
     | '/api/auth/$'
+    | '/api/cron/tick'
     | '/api/trpc/$'
   id:
     | '__root__'
@@ -148,9 +192,13 @@ export interface FileRouteTypes {
     | '/_protected/settings'
     | '/api/locations'
     | '/api/me'
+    | '/api/overview'
+    | '/api/snapshot'
+    | '/api/sync'
     | '/_protected/'
     | '/_protected/office/$slug'
     | '/api/auth/$'
+    | '/api/cron/tick'
     | '/api/trpc/$'
   fileRoutesById: FileRoutesById
 }
@@ -161,7 +209,11 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   ApiLocationsRoute: typeof ApiLocationsRoute
   ApiMeRoute: typeof ApiMeRoute
+  ApiOverviewRoute: typeof ApiOverviewRoute
+  ApiSnapshotRoute: typeof ApiSnapshotRoute
+  ApiSyncRoute: typeof ApiSyncRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCronTickRoute: typeof ApiCronTickRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
 }
 
@@ -223,6 +275,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/overview': {
+      id: '/api/overview'
+      path: '/api/overview'
+      fullPath: '/api/overview'
+      preLoaderRoute: typeof ApiOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/snapshot': {
+      id: '/api/snapshot'
+      path: '/api/snapshot'
+      fullPath: '/api/snapshot'
+      preLoaderRoute: typeof ApiSnapshotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/sync': {
+      id: '/api/sync'
+      path: '/api/sync'
+      fullPath: '/api/sync'
+      preLoaderRoute: typeof ApiSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_protected/office/$slug': {
       id: '/_protected/office/$slug'
       path: '/office/$slug'
@@ -235,6 +308,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/tick': {
+      id: '/api/cron/tick'
+      path: '/api/cron/tick'
+      fullPath: '/api/cron/tick'
+      preLoaderRoute: typeof ApiCronTickRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/trpc/$': {
@@ -270,7 +350,11 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   ApiLocationsRoute: ApiLocationsRoute,
   ApiMeRoute: ApiMeRoute,
+  ApiOverviewRoute: ApiOverviewRoute,
+  ApiSnapshotRoute: ApiSnapshotRoute,
+  ApiSyncRoute: ApiSyncRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCronTickRoute: ApiCronTickRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
 }
 export const routeTree = rootRouteImport

@@ -82,7 +82,7 @@ describe("__root beforeLoad auth gate", () => {
 });
 
 describe("__root document head", () => {
-  it("sets the browser tab title to AI Squared App", () => {
+  it("sets the browser tab title to T Management", () => {
     type HeadMeta = {
       title?: string;
       charSet?: string;
@@ -96,6 +96,6 @@ describe("__root document head", () => {
       (entry) => typeof entry.title === "string",
     );
 
-    expect(titleMeta?.title).toBe("AI Squared App");
+    expect(titleMeta?.title).toBe("T Management — practice dashboards");
   });
 });

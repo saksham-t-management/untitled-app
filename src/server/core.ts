@@ -71,6 +71,15 @@ export const resolveViewer = createServerOnlyFn(
     const { APP_AUTH_COOKIE_NAME } = await import("@/server/authCookie");
     const { assertAppAccess } = await import("@/server/appAccess");
     const access = await assertAppAccess(getCookie(APP_AUTH_COOKIE_NAME));
+    if (
+      !access.authEnabled &&
+      (report.production || process.env.NODE_ENV === "production")
+    )
+      return {
+        ok: false,
+        status: 503,
+        error: "Production requires sign-in; open access is refused.",
+      };
     if (!access.authEnabled) {
       return {
         ok: true,
@@ -103,22 +112,33 @@ export const resolveViewer = createServerOnlyFn(
   },
 );
 
+/** For createServerFn handlers: same viewer/domain/config checks as the HTTP API. */
+export const requireViewer = createServerOnlyFn(async () => {
+  const { getRequestHeaders } = await import("@tanstack/react-start/server");
+  const headers = new Headers(getRequestHeaders() as unknown as HeadersInit);
+  const v = await resolveViewer(headers);
+  if (!v.ok) throw new Error(v.error);
+  return { viewer: v, headers };
+});
+
 export const locationsPayload = createServerOnlyFn(async () => {
   const { report, offices } = getConfig();
-  let live: Awaited<
-    ReturnType<typeof import("@/server/dental/store").liveSummaries>
-  > = [];
+  const { collectStatuses } = await import("@/server/sync/status");
+  let statuses: Awaited<ReturnType<typeof collectStatuses>> | null = null;
+  let dbError: string | null = null;
   try {
-    const { liveSummaries } = await import("@/server/dental/store");
-    live = await liveSummaries();
-  } catch {
-    live = [];
+    statuses = await collectStatuses();
+  } catch (e) {
+    console.error("[db] status query failed:", (e as Error).message);
+    dbError =
+      "The database is unavailable; stored snapshots cannot be read right now.";
   }
   return {
     offices: offices.offices.map((o) => ({
       ...publicOffice(o),
-      snapshot: live.find((l) => l.office === o.slug) ?? null,
+      sync: statuses?.find((s) => s.slug === o.slug) ?? null,
     })),
+    dbError,
     configErrors: offices.errors,
     legacy: offices.legacy,
     featureExtendedTabs: report.featureExtendedTabs,

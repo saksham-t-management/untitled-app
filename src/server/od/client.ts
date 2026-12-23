@@ -1,0 +1,330 @@
+import { assertReadOnlyRequest, SHORT_QUERY_PATH } from "@/server/od/readonly";
+
+export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+export type OdErrorKind =
+  | "readonly"
+  | "refused"
+  | "not_found"
+  | "bad_request"
+  | "malformed"
+  | "timeout"
+  | "network"
+  | "server"
+  | "rate_limited"
+  | "cancelled";
+
+export class OdError extends Error {
+  kind: OdErrorKind;
+  status?: number;
+  pagesFetched: number;
+  rowsFetched: number;
+  constructor(
+    kind: OdErrorKind,
+    message: string,
+    status?: number,
+    pagesFetched = 0,
+    rowsFetched = 0,
+  ) {
+    super(message);
+    this.name = "OdError";
+    this.kind = kind;
+    this.status = status;
+    this.pagesFetched = pagesFetched;
+    this.rowsFetched = rowsFetched;
+  }
+  get retryable() {
+    return ["timeout", "network", "server", "rate_limited"].includes(this.kind);
+  }
+}
+
+/** Per-office semaphore registry — independent queues, max N concurrent each. */
+class Semaphore {
+  private active = 0;
+  private waiters: Array<() => void> = [];
+  readonly max: number;
+  constructor(max: number) {
+    this.max = max;
+  }
+  async acquire(signal?: AbortSignal): Promise<() => void> {
+    if (this.active >= this.max) {
+      await new Promise<void>((resolve, reject) => {
+        const w = () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          this.waiters = this.waiters.filter((x) => x !== w);
+          reject(new OdError("cancelled", "cancelled"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        this.waiters.push(w);
+      });
+    }
+    this.active++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.active--;
+      this.waiters.shift()?.();
+    };
+  }
+  get inFlight() {
+    return this.active;
+  }
+}
+
+const semaphores = new Map<string, Semaphore>();
+export function officeSemaphore(office: string, max: number): Semaphore {
+  let s = semaphores.get(office);
+  if (!s || s.max !== max) {
+    s = new Semaphore(max);
+    semaphores.set(office, s);
+  }
+  return s;
+}
+
+export type OdClientOptions = {
+  office: string;
+  developerKey: string;
+  customerKey: string;
+  baseUrl: string;
+  fetch?: FetchLike;
+  timeoutMs?: number;
+  retries?: number;
+  retryBaseMs?: number;
+  concurrency?: number;
+  signal?: AbortSignal;
+};
+
+export type Params = Record<string, string | number | undefined>;
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new OdError("cancelled", "cancelled"));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        reject(new OdError("cancelled", "cancelled"));
+      },
+      { once: true },
+    );
+  });
+
+export class OdClient {
+  readonly office: string;
+  private auth: string;
+  private o: Required<
+    Omit<OdClientOptions, "signal" | "developerKey" | "customerKey">
+  > & {
+    signal?: AbortSignal;
+  };
+  requests = 0;
+
+  constructor(opts: OdClientOptions) {
+    if (!opts.office) throw new Error("OdClient requires an explicit office");
+    if (!opts.developerKey || !opts.customerKey)
+      throw new Error(`Office ${opts.office} has no Open Dental credentials`);
+    this.office = opts.office;
+    this.auth = `ODFHIR ${opts.developerKey}/${opts.customerKey}`;
+    this.o = {
+      office: opts.office,
+      baseUrl: opts.baseUrl.replace(/\/+$/, ""),
+      fetch: opts.fetch ?? ((u, i) => fetch(u, i)),
+      timeoutMs: opts.timeoutMs ?? 30000,
+      retries: opts.retries ?? 3,
+      retryBaseMs: opts.retryBaseMs ?? 500,
+      concurrency: Math.min(4, Math.max(1, opts.concurrency ?? 4)),
+      signal: opts.signal,
+    };
+  }
+
+  /** Never expose the auth header (e.g. via JSON.stringify / logs). */
+  toJSON() {
+    return { office: this.office, baseUrl: this.o.baseUrl };
+  }
+
+  private url(path: string, params?: Params) {
+    const u = new URL(this.o.baseUrl + path);
+    for (const [k, v] of Object.entries(params ?? {}))
+      if (v !== undefined && v !== "") u.searchParams.set(k, String(v));
+    return u.toString();
+  }
+
+  async request(
+    method: "GET" | "PUT",
+    path: string,
+    params?: Params,
+    body?: unknown,
+  ): Promise<unknown> {
+    try {
+      assertReadOnlyRequest(method, path, body);
+    } catch (e) {
+      throw new OdError("readonly", (e as Error).message);
+    }
+    const sem = officeSemaphore(this.office, this.o.concurrency);
+    let attempt = 0;
+    for (;;) {
+      if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+      const release = await sem.acquire(this.o.signal);
+      let err: OdError;
+      try {
+        return await this.once(method, path, params, body);
+      } catch (e) {
+        err =
+          e instanceof OdError
+            ? e
+            : new OdError("network", (e as Error).message);
+      } finally {
+        release();
+      }
+      if (!err.retryable || attempt >= this.o.retries) throw err;
+      attempt++;
+      await sleep(this.o.retryBaseMs * 2 ** (attempt - 1), this.o.signal);
+    }
+  }
+
+  private async once(
+    method: string,
+    path: string,
+    params?: Params,
+    body?: unknown,
+  ) {
+    if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    this.o.signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), this.o.timeoutMs);
+    this.requests++;
+    let res: Response;
+    try {
+      res = await this.o.fetch(this.url(path, params), {
+        method,
+        headers: {
+          Authorization: this.auth,
+          Accept: "application/json",
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+      if (ctrl.signal.aborted)
+        throw new OdError("timeout", `timeout ${method} ${path}`);
+      throw new OdError(
+        "network",
+        `network error ${method} ${path}: ${(e as Error).message}`,
+      );
+    } finally {
+      clearTimeout(timer);
+      this.o.signal?.removeEventListener("abort", onAbort);
+    }
+    if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+    const text = await res.text().catch(() => "");
+    if (!res.ok) {
+      const snippet = text.slice(0, 200).replace(/\s+/g, " ");
+      const s = res.status;
+      const kind: OdErrorKind =
+        s === 401 || s === 403
+          ? "refused"
+          : s === 404
+            ? "not_found"
+            : s === 429
+              ? "rate_limited"
+              : s >= 500
+                ? "server"
+                : "bad_request";
+      throw new OdError(kind, `HTTP ${s} ${method} ${path}: ${snippet}`, s);
+    }
+    if (!text.trim()) return [];
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new OdError(
+        "malformed",
+        `Malformed JSON from ${method} ${path}`,
+        res.status,
+      );
+    }
+  }
+
+  /** GET returning a list; a single object is wrapped. Anything else is malformed. */
+  async list(
+    path: string,
+    params?: Params,
+  ): Promise<Record<string, unknown>[]> {
+    const r = await this.request("GET", path, params);
+    if (Array.isArray(r)) {
+      if (r.some((x) => !x || typeof x !== "object" || Array.isArray(x)))
+        throw new OdError("malformed", `Non-object rows from ${path}`);
+      return r as Record<string, unknown>[];
+    }
+    if (r && typeof r === "object") return [r as Record<string, unknown>];
+    throw new OdError("malformed", `Unexpected reply shape from ${path}`);
+  }
+
+  /**
+   * Limit/Offset pagination until a short page. Yields each page. Throws on a
+   * failed page (with pagesFetched) — never reports a partial pull as complete.
+   */
+  async *pages(
+    path: string,
+    params: Params = {},
+    opts: { limit?: number; cap?: number } = {},
+  ): AsyncGenerator<
+    Record<string, unknown>[],
+    { truncated: boolean; pages: number; rows: number }
+  > {
+    const limit = Math.min(100, Math.max(1, opts.limit ?? 100));
+    const cap = opts.cap ?? Number.POSITIVE_INFINITY;
+    let offset = 0;
+    let pages = 0;
+    for (;;) {
+      let rows: Record<string, unknown>[];
+      try {
+        rows = await this.list(path, {
+          ...params,
+          Limit: limit,
+          Offset: offset,
+        });
+      } catch (e) {
+        const err = e as OdError;
+        err.pagesFetched = pages;
+        err.rowsFetched = offset;
+        throw err;
+      }
+      if (rows.length > limit)
+        throw new OdError(
+          "malformed",
+          `Page larger than Limit from ${path}`,
+          undefined,
+          pages,
+          offset,
+        );
+      pages++;
+      offset += rows.length;
+      if (rows.length) yield rows;
+      if (rows.length < limit) return { truncated: false, pages, rows: offset };
+      if (offset >= cap) return { truncated: true, pages, rows: offset };
+    }
+  }
+
+  async shortQuery(
+    sql: string,
+    offset = 0,
+  ): Promise<Record<string, unknown>[]> {
+    const r = await this.request(
+      "PUT",
+      SHORT_QUERY_PATH,
+      { Offset: offset },
+      { SqlCommand: sql },
+    );
+    if (!Array.isArray(r))
+      throw new OdError("malformed", "ShortQuery did not return rows");
+    return r as Record<string, unknown>[];
+  }
+}

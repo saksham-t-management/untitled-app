@@ -1,3 +1,5 @@
+import { SYNC_INT_SETTINGS } from "@/lib/syncSettings";
+
 export type ManifestEntry = {
   name: string;
   purpose: string;
@@ -7,6 +9,36 @@ export type ManifestEntry = {
   feature: string;
   afterChange: string;
   stage1: "used" | "replaced" | "reserved";
+  intro?: "stage1" | "stage2";
+};
+
+const SYNC_PURPOSE: Record<string, string> = {
+  OD_TIMEOUT_MS: "Per-request timeout (ms)",
+  OD_RETRIES: "Retries for transient errors (5xx, 429, timeouts)",
+  OD_CONCURRENCY: "Concurrent requests per office (max 4)",
+  SYNC_BOOT_DELAY_SECONDS:
+    "Delay before the first scheduled pull after server start",
+  SYNC_TICK_SECONDS: "In-process scheduler check interval",
+  SYNC_INTERVAL_MINUTES: "Incremental pull cadence per office",
+  SYNC_FULL_INTERVAL_HOURS: "Full rebuild cadence per office",
+  SYNC_OVERLAP_MINUTES: "Incremental overlap before previous pull start",
+  SYNC_PATIENT_CAP: "Patient census cap",
+  SYNC_PAYMENT_WINDOW_DAYS: "Recent payment-entry window (days)",
+  SYNC_PAYMENT_CAP: "Recent payment cap",
+  SYNC_ROSTER_LOOKBACK_DAYS: "Finance roster lookback (days)",
+  SYNC_ROSTER_CAP: "Roster sweep cap",
+  SYNC_RESOURCE_CAP: "Ordinary resource cap",
+  SYNC_SAMPLE_PATIENTS: "Document / note / sheet sample size (patients)",
+  SYNC_RETRY_DELAY_SECONDS:
+    "Fan-out retry delay before retrying failed patients",
+  SYNC_FALLBACK_PAGE_SIZE: "Fallback page size for failing histories",
+  SYNC_REPAIR_MAX: "Maximum patients/claims repaired per pull",
+  SYNC_DROP_MIN: "Reject when dropped lookups exceed this count…",
+  SYNC_DROP_PCT: "…and this percentage",
+  SYNC_LEASE_SECONDS: "Worker lease length (abandoned-job recovery)",
+  SYNC_JOB_MAX_ATTEMPTS: "Attempts per queued sync job",
+  SYNC_STALE_MINUTES: "Mark snapshot stale after this many minutes",
+  SYNC_KEEP_GENERATIONS: "Old snapshot generations retained per office",
 };
 
 export const CONFIG_MANIFEST: ManifestEntry[] = [
@@ -233,12 +265,80 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
   },
   {
     name: "USE_FIXTURE",
-    purpose: "Use fixture data instead of Open Dental (dev only)",
+    purpose:
+      "Fixture data instead of Open Dental — not used: tests use isolated synthetic services; production never substitutes data",
     secret: false,
     default: "false",
     validation: "true/false; rejected in production",
-    feature: "Sync (stage 2)",
+    feature: "Sync",
     afterChange: "Restart",
     stage1: "reserved",
   },
+  {
+    name: "OD_BASE_URL",
+    purpose: "Open Dental API base URL",
+    secret: false,
+    default: "https://api.opendental.com/api/v1",
+    validation: "https URL",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  {
+    name: "OD_READ_ONLY",
+    purpose: "Read-only Open Dental access (GET + validated ShortQuery only)",
+    secret: false,
+    default: "true",
+    validation: "must be true; false is rejected",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  {
+    name: "SYNC_ENABLED",
+    purpose: "Run the background scheduler/worker",
+    secret: false,
+    default: "true",
+    validation: "true/false",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  {
+    name: "SYNC_ADJ_INCLUDE_INACTIVE",
+    purpose: "Include inactive patients in adjustment scans",
+    secret: false,
+    default: "true",
+    validation: "true/false",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  {
+    name: "SYNC_CRON_SECRET",
+    purpose:
+      "Bearer secret for POST /api/cron/tick (external scheduler wake-up)",
+    secret: true,
+    default: "(unset = endpoint disabled)",
+    validation: ">= 24 chars, not a placeholder",
+    feature: "Sync scheduler",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  ...Object.values(SYNC_INT_SETTINGS).map((v) => ({
+    name: v.env,
+    purpose: SYNC_PURPOSE[v.env] ?? v.env,
+    secret: false,
+    default: String(v.def),
+    validation: `number ${v.min}–${v.max}`,
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage2" as const,
+  })),
 ];

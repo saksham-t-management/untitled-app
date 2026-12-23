@@ -174,3 +174,73 @@ describe("tabs", () => {
     expect(visibleTabs(true)).toHaveLength(9);
   });
 });
+
+describe("stage 2 foundation fixes", () => {
+  it("rejects placeholder variants", async () => {
+    const { isPlaceholder } = await import("@/lib/config");
+    for (const v of [
+      "__REPLACE_WITH_DEVELOPER_KEY__",
+      "__anything__",
+      "<dev key>",
+      "your-key",
+      "changeme",
+      "REPLACE_ME",
+      "${OD_KEY}",
+      "{{key}}",
+    ])
+      expect(isPlaceholder(v), v).toBe(true);
+    expect(isPlaceholder("a8Fk29xQp1")).toBe(false);
+    const r = validateConfig({
+      OD_LOCATIONS: "A",
+      OD_LOC_A_DEVELOPER_KEY: "__REPLACE_WITH_DEV__",
+      OD_LOC_A_CUSTOMER_KEY: "ok123456",
+    });
+    expect(r.errors.join()).toMatch(/placeholder/);
+  });
+  it("normalizes indexed dates to YYYY-MM-DD", async () => {
+    const { toDate } = await import("@/lib/resources");
+    expect(toDate("2026-01-31T23:59:59")).toBe("2026-01-31");
+    expect(toDate("2026-01-31 08:00:00")).toBe("2026-01-31");
+    expect(toDate("0001-01-01T00:00:00")).toBeNull();
+    expect(toDate("2026-02-30")).toBeNull();
+    expect(toDate("garbage")).toBeNull();
+  });
+  it("validates sync settings and rejects write mode", async () => {
+    const { parseSyncSettings } = await import("@/lib/syncSettings");
+    const d = parseSyncSettings({});
+    expect(d.errors).toEqual([]);
+    expect(d.settings).toMatchObject({
+      baseUrl: "https://api.opendental.com/api/v1",
+      readOnly: true,
+      odConcurrency: 4,
+      patientCap: 100000,
+      paymentWindowDays: 60,
+      paymentCap: 6000,
+      rosterLookbackDays: 180,
+      rosterCap: 20000,
+      resourceCap: 3000,
+      samplePatients: 50,
+      retryDelaySec: 120,
+      fallbackPageSize: 1,
+      repairMax: 500,
+      dropMin: 10,
+      dropPct: 2,
+      intervalMin: 60,
+      fullIntervalHours: 24,
+      overlapMin: 60,
+      bootDelaySec: 20,
+    });
+    expect(parseSyncSettings({ OD_CONCURRENCY: "8" }).errors).toHaveLength(1);
+    expect(parseSyncSettings({ OD_READ_ONLY: "false" }).errors[0]).toMatch(
+      /not supported/,
+    );
+    expect(
+      parseSyncSettings({ OD_BASE_URL: "http://evil.example" }).errors,
+    ).toHaveLength(1);
+  });
+  it("short cron secrets are rejected", () => {
+    expect(validateConfig({ SYNC_CRON_SECRET: "short" }).errors.join()).toMatch(
+      /24/,
+    );
+  });
+});

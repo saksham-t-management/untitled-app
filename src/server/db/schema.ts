@@ -2,9 +2,11 @@
 // Email / chat storage will live in a separate schema module (later stage) and
 // never shares tables with the dental side.
 import { sql } from "drizzle-orm";
+import type { SyncFinding } from "@/lib/syncTypes";
 import {
   bigint,
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -12,6 +14,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
@@ -44,20 +47,35 @@ export const odGenerations = pgTable(
       .notNull()
       .default([]),
     error: text("error"),
+    parentGenerationId: integer("parent_generation_id"),
+    findings: jsonb("findings").$type<SyncFinding[]>().notNull().default([]),
   },
-  (t) => [index("od_generations_office_idx").on(t.office, t.startedAt)],
+  (t) => [
+    index("od_generations_office_idx").on(t.office, t.startedAt),
+    unique("od_generations_id_office_uq").on(t.id, t.office),
+  ],
 );
 
+export type { SyncFinding };
+
 /** One live pointer per office. */
-export const odLive = pgTable("od_live", {
-  office: text("office").primaryKey(),
-  generationId: integer("generation_id")
-    .notNull()
-    .references(() => odGenerations.id),
-  publishedAt: timestamp("published_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const odLive = pgTable(
+  "od_live",
+  {
+    office: text("office").primaryKey(),
+    generationId: integer("generation_id").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "od_live_gen_office_fk",
+      columns: [t.generationId, t.office],
+      foreignColumns: [odGenerations.id, odGenerations.office],
+    }),
+  ],
+);
 
 export const odRecords = pgTable(
   "od_records",
@@ -81,6 +99,11 @@ export const odRecords = pgTable(
       .defaultNow(),
   },
   (t) => [
+    foreignKey({
+      name: "od_records_gen_office_fk",
+      columns: [t.generationId, t.office],
+      foreignColumns: [odGenerations.id, odGenerations.office],
+    }).onDelete("cascade"),
     uniqueIndex("od_records_dedupe_uq").on(
       t.generationId,
       t.resource,
@@ -114,7 +137,14 @@ export const odPulls = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     error: text("error"),
   },
-  (t) => [index("od_pulls_gen_idx").on(t.generationId, t.resource)],
+  (t) => [
+    index("od_pulls_gen_idx").on(t.generationId, t.resource),
+    foreignKey({
+      name: "od_pulls_gen_office_fk",
+      columns: [t.generationId, t.office],
+      foreignColumns: [odGenerations.id, odGenerations.office],
+    }).onDelete("cascade"),
+  ],
 );
 
 export const odViewCache = pgTable(
@@ -137,6 +167,11 @@ export const odViewCache = pgTable(
     primaryKey({
       columns: [t.office, t.view, t.rangeFrom, t.rangeTo, t.formatVersion],
     }),
+    foreignKey({
+      name: "od_view_cache_gen_office_fk",
+      columns: [t.generationId, t.office],
+      foreignColumns: [odGenerations.id, odGenerations.office],
+    }).onDelete("cascade"),
   ],
 );
 
@@ -168,6 +203,11 @@ export const jobs = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     error: text("error"),
+    priority: integer("priority").notNull().default(100),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    workerId: text("worker_id"),
+    result: jsonb("result"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -215,3 +255,18 @@ export const auditLog = pgTable(
   },
   (t) => [index("audit_log_ts_idx").on(t.ts)],
 );
+
+/** Per-office operational sync state. */
+export const odSyncState = pgTable("od_sync_state", {
+  office: text("office").primaryKey(),
+  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+  lastAttemptMode: text("last_attempt_mode"),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  lastFullAt: timestamp("last_full_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

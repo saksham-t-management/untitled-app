@@ -1,4 +1,5 @@
 import { type EnvMap, parseOffices } from "@/lib/offices";
+import { parseSyncSettings } from "@/lib/syncSettings";
 
 /** Open Dental's published public demo keys — never allowed in production. */
 export const PUBLIC_DEMO_KEYS = new Set([
@@ -7,7 +8,7 @@ export const PUBLIC_DEMO_KEYS = new Set([
 ]);
 
 const PLACEHOLDER =
-  /^(changeme|change-me|todo|xxx+|placeholder|example|your[-_ ].*|<.*>|\*+|replace.*)$/i;
+  /^(changeme|change[-_ ]?me|todo|tbd|xxx+|placeholder|example|dummy|test|secret|none|null|your[-_ ].*|<.*>|\{\{.*\}\}|\$\{.*\}|\*+|replace.*|__.*__|.*replace[-_ ]?with.*|.*placeholder.*)$/i;
 
 export const isPlaceholder = (v: string | undefined) =>
   !!v && PLACEHOLDER.test(v.trim());
@@ -79,6 +80,13 @@ export function validateConfig(env: EnvMap): ConfigReport {
         );
     }
   }
+
+  const sync = parseSyncSettings(env);
+  errors.push(...sync.errors);
+  if (isPlaceholder(env.SYNC_CRON_SECRET))
+    errors.push("SYNC_CRON_SECRET is a placeholder value.");
+  if (env.SYNC_CRON_SECRET && env.SYNC_CRON_SECRET.trim().length < 24)
+    errors.push("SYNC_CRON_SECRET must be at least 24 characters.");
 
   if (production && !authEnabled)
     errors.push(
