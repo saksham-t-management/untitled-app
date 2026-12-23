@@ -501,4 +501,39 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     stage1: "used" as const,
     intro: "stage5" as const,
   })),
+  ...(
+    [
+      [
+        "ANTHROPIC_API_KEY",
+        "Anthropic API key for the email assistant",
+        true,
+        "(empty = assistant unavailable)",
+        "secret key",
+      ],
+      [
+        "EMAIL_MODEL",
+        "Email assistant model (availability is confirmed before use)",
+        false,
+        "claude-opus-5-5",
+        "model identifier",
+      ],
+      [
+        "EMAIL_CHAT_EFFORT",
+        "Email assistant effort",
+        false,
+        "medium",
+        "low, medium or high",
+      ],
+    ] as const
+  ).map(([name, purpose, secret, def, validation]) => ({
+    name,
+    purpose,
+    secret,
+    default: def,
+    validation,
+    feature: "Email assistant",
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage5" as const,
+  })),
 ];

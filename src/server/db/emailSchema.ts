@@ -206,6 +206,16 @@ export const msChatSessions = pgTable(
     messages: jsonb("messages").$type<unknown[]>().notNull().default([]),
     createdAt: created(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
+    /** One turn at a time: a short lease held while a turn runs. */
+    busyUntil: ts("busy_until"),
+    turns: integer("turns").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    contextTokens: integer("context_tokens").notNull().default(0),
   },
   (t) => [index("ms_chat_sessions_owner_idx").on(t.owner, t.updatedAt)],
 );

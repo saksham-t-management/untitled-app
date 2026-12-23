@@ -57,6 +57,13 @@
       "when": 1798045492156,
       "tag": "0007_noisy_night_nurse",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798047177799,
+      "tag": "0008_jazzy_the_enforcers",
+      "breakpoints": true
     }
   ]
 }

@@ -3,8 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 5C): 32 test files, 310 tests passing (293 from stages 1–5B, all retained, + 17 new Stage 5C tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for every changed file; `tsc --noEmit` reports only the platform's visual-editor config. Dev server: `/api/email/*` answer 401 signed out; the Email page and component compile.
+Test run (stage 5D): 33 test files, 324 tests passing (310 from stages 1–5C, all retained, + 14 new Stage 5D tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for changed files; `tsc --noEmit` reports only the platform's visual-editor config.
 
+Previous run (stage 5C): 32 files, 310 tests.
 Previous run (stage 5B): 31 files, 293 tests.
 Previous run (stage 5A): 29 files, 279 tests.
 Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
@@ -326,6 +327,38 @@ Stage 5C tests: `src/server/ms/__tests__/mail.test.ts` (14: HTML→text, quoted-
 
 Known limitations (5C): stored bodies are capped at 500,000 characters; quoted-history detection is heuristic (unusual reply formats stay in the newest text); the 15-second mail lane timer and boot start were not exercised end-to-end here; no real tenant has been synchronized; the Email page was not viewed in a browser.
 
+## Stage 5D — Email assistant
+
+Nothing is **Live-tested**: no ANTHROPIC_API_KEY has been supplied, and the Anthropic SDK is **listed in package.json but not installed** in this sandbox (packages cannot be installed here; the lockfile is updated by the next install). Until it is installed and a key is set, only the assistant reports "unavailable". Nothing is **Browser-tested** (no browser). Chat behaviour was exercised with a simulated streaming model.
+
+| Requirement | Implementation | Implemented | Controlled-tested | Browser-tested | Live-tested |
+|---|---|---|---|---|---|
+| **Model and secrets** | | | | | |
+| Server-only ANTHROPIC_API_KEY (redacted), EMAIL_MODEL (default `claude-opus-5-5`), EMAIL_CHAT_EFFORT=medium; manifest + `.env.example` | `src/lib/assistantSettings.ts` | Yes | Yes | n/a | No |
+| Anthropic streaming SDK (`messages.stream`), loaded only if installed; configured model confirmed with `models.retrieve` before use (cached); no other provider/model substituted, no invented responses; missing SDK/key/model → only the assistant is unavailable | `src/server/assistant/model.ts` | Yes | Partly (unavailable paths; the SDK call itself is untested here) | No | No |
+| Generic public provider errors; logs carry only error class/status | `model.ts`, `chat.ts` | Yes | Yes | n/a | No |
+| **Patient index** | | | | | |
+| `od_patient_index` keyed by office + PatNum: full name, preferred name, lowercased email, digit-only mobile/home/work phones, birth date, status; indexed (migration `0008`) | `schema.ts` | Yes | Yes | n/a | n/a |
+| Rebuilt atomically per office after each publication, at boot and on five-minute upkeep when the live generation changed; reads never start a dental pull | `patientIndex.ts`, `store.publish`, `startBackground` | Yes | Yes (publish + upkeep; timers not unit-tested) | n/a | No |
+| **Tools (exactly five, read-only)** | | | | | |
+| Strict server-side validation (allowed fields, types, ranges, office slugs); viewer from platform authentication only | `src/server/assistant/tools.ts` | Yes | Yes | n/a | No |
+| search_emails (≤50, default 20, every word, newest first, total + compact previews), get_email (20,000 / 6,000 caps with explicit truncation, no raw payload), email_stats (sender/domain/day in practice timezone); visibility enforced on each call; YYYY-MM-DD whole local days, ISO instants with exclusive until; DST-safe | `tools.ts` | Yes | Yes | n/a | No |
+| find_patients: exact email, last 7–10 phone digits, up to four name words; ≤20 plus "more"; method, office name/slug, patient number; name match flagged as not proof | `tools.ts` | Yes | Yes | n/a | No |
+| patient_record: only that office's published generation, sync time and completeness label; fixed allowlist and limits (8/6 appointments, 12/10 procedures, 4 plans, 10 claims, 6 payments, 4 enabled recalls, 5 communications); deleted procedures excluded; clipped notes; no SSN, street address, raw objects, license numbers or credentials; no balances | `tools.ts` | Yes | Yes | n/a | No |
+| **Behaviour and policy** | | | | | |
+| Instruction/policy stored server-side (references, evidence, coverage/freshness, patient matching, minimal details, drafts and next steps, no sending or Open Dental changes, untrusted content, categories/priorities/human review/draft guidance; no autonomous pipeline) | `src/server/assistant/policy.ts` | Yes | Yes (content) | n/a | No |
+| **Chat** | | | | | |
+| `POST /api/email/chat` streams session, status, text, notice, done and error events; practice-local time and the authorized open email (identity only) attached to each turn | `handleChat`, `runChatTurn` | Yes | Yes | No | No |
+| Owner-bound sessions; another user's session refused; one turn at a time (lease); ≤10 model steps with a tool-free last step; malformed input retried at most twice; ordinary tool errors returned clearly | `chat.ts` | Yes | Yes | n/a | No |
+| Visibility rechecked on every tool call and before reusing saved context (turns relying on now-inaccessible email are withheld) | `usableTurns` | Yes | Yes | n/a | No |
+| Completed turns persisted in one UPDATE; failed or cancelled turns leave no exchange; cancellation; usage/context accounting; long-chat notice near 200,000 tokens | `chat.ts` | Yes | Yes | n/a | No |
+| Agent panel: streaming answer, Stop, removable open-email chip, New chat, explicit Resume of the user's saved chats (a reload starts a new chat), #12 references open that email through the authorized API | `src/components/tm/assistant.tsx` | Yes | No (compiles) | No | n/a |
+| No email or dental writes by the assistant | tools/chat | Yes | Yes | n/a | n/a |
+
+Stage 5D tests: `src/server/assistant/__tests__/assistant.test.ts` (13: settings/defaults/unavailable, five tools + policy content, DST local-day bounds, patient index rebuild/upkeep, find_patients methods/scope/ambiguity, patient_record collision/allowlist/limits, email tools visibility/caps/stats, streamed tool-using turn and session ownership, 10-step limit, malformed-input bound and ordinary errors, cancellation/busy/provider errors/unavailable, inaccessible open email and withheld context, long-chat notice and no writes); `src/services/__tests__/guardsMs.test.ts` (+1: assistant guards and read-only tools).
+
+Known limitations (5D): the real Anthropic call path, `output_config.effort` handling and `claude-opus-5-5` availability are unverified until the SDK is installed and a key is set; phone matching compares trailing digits, so different numbers sharing the last 7 digits can both match (as in the original); the panel was not viewed in a browser.
+
 ### Stage 4 tests (controlled)
 
 `src/server/stage4/__tests__/snapshot.test.ts` (16), `ops.test.ts` (13), `delivery.test.ts` (17), `src/services/__tests__/guards4.test.ts` (3): working days and DST; prior-year overrides; totals/averages/projections and zero denominators; sorting and CSV; one-page PDF content; first-completed-appointment counts; scheduled-production discounts, units, estimates and preference; prior-year production; stored-data-only reads; cutoff preparation, retry window, regular-read fallback, saved stability, live override, delayed capture after restart, reclaimed abandoned job; payroll boundaries, freeze wait/stale offices, unique concurrent freezes, ineligible/late captures, missed freezes, comparisons, calendar changes; morning layout, lanes, blockouts, fallback columns, privacy, retry and skip rules; recipients, cadence, retries and duplicate-send prevention; missed-schedule recovery; SnapShot `[DATA INCOMPLETE]` delivery; payroll delivered once per frozen period; reconciliation findings; copy-check classification; overlapping-run prevention.
@@ -355,7 +388,7 @@ Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` an
 - **Members/recipients**: the creator's email comes from the platform sign-in. In development open-access mode there is no account email, so schedules cannot be created there.
 
 ## Not built yet (later stages, not claimed)
-The AI email assistant (chat, Stage 5D) and patient indexing of email (not started). Microsoft 365 connections (5B) and inbox synchronization with the Email page (5C) are above.
+Final acceptance work (not started). Microsoft 365 connections (5B), inbox synchronization with the Email page (5C) and the email assistant (5D) are above; message-to-patient indexing of email (`ms_patient_index`) remains unused.
 
 ## Configuration you need to add (then restart)
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).

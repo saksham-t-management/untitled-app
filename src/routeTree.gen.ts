@@ -34,6 +34,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
 import { Route as ApiDailySnapshotSettingsRouteImport } from './routes/api.daily-snapshot.settings'
 import { Route as ApiDataChecksRunRouteImport } from './routes/api.data-checks.run'
+import { Route as ApiEmailChatRouteImport } from './routes/api.email.chat'
 import { Route as ApiEmailEmailsRouteImport } from './routes/api.email.emails'
 import { Route as ApiEmailStateRouteImport } from './routes/api.email.state'
 import { Route as ApiMicrosoftActionRouteImport } from './routes/api.microsoft.$action'
@@ -47,8 +48,10 @@ import { Route as ApiPlaybooksIdRouteImport } from './routes/api.playbooks.$id'
 import { Route as ApiPlaybooksMetricsRouteImport } from './routes/api.playbooks.metrics'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
 import { Route as MicrosoftConnectTokenRouteImport } from './routes/microsoft.connect.$token'
+import { Route as ApiEmailChatSessionsRouteImport } from './routes/api.email.chat.sessions'
 import { Route as ApiEmailEmailsIdRouteImport } from './routes/api.email.emails.$id'
 import { Route as ApiPlaybooksIdRunRouteImport } from './routes/api.playbooks.$id.run'
+import { Route as ApiEmailChatSessionsIdRouteImport } from './routes/api.email.chat.sessions.$id'
 
 const ProtectedRoute = ProtectedRouteImport.update({
   id: '/_protected',
@@ -175,6 +178,11 @@ const ApiDataChecksRunRoute = ApiDataChecksRunRouteImport.update({
   path: '/run',
   getParentRoute: () => ApiDataChecksRoute,
 } as any)
+const ApiEmailChatRoute = ApiEmailChatRouteImport.update({
+  id: '/api/email/chat',
+  path: '/api/email/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiEmailEmailsRoute = ApiEmailEmailsRouteImport.update({
   id: '/api/email/emails',
   path: '/api/email/emails',
@@ -240,6 +248,11 @@ const MicrosoftConnectTokenRoute = MicrosoftConnectTokenRouteImport.update({
   path: '/microsoft/connect/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEmailChatSessionsRoute = ApiEmailChatSessionsRouteImport.update({
+  id: '/sessions',
+  path: '/sessions',
+  getParentRoute: () => ApiEmailChatRoute,
+} as any)
 const ApiEmailEmailsIdRoute = ApiEmailEmailsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
@@ -249,6 +262,11 @@ const ApiPlaybooksIdRunRoute = ApiPlaybooksIdRunRouteImport.update({
   id: '/run',
   path: '/run',
   getParentRoute: () => ApiPlaybooksIdRoute,
+} as any)
+const ApiEmailChatSessionsIdRoute = ApiEmailChatSessionsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiEmailChatSessionsRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -276,6 +294,7 @@ export interface FileRoutesByFullPath {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
@@ -289,8 +308,10 @@ export interface FileRoutesByFullPath {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/chat/sessions': typeof ApiEmailChatSessionsRouteWithChildren
   '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
+  '/api/email/chat/sessions/$id': typeof ApiEmailChatSessionsIdRoute
 }
 export interface FileRoutesByTo {
   '/healthz': typeof HealthzRoute
@@ -317,6 +338,7 @@ export interface FileRoutesByTo {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
@@ -330,8 +352,10 @@ export interface FileRoutesByTo {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/chat/sessions': typeof ApiEmailChatSessionsRouteWithChildren
   '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
+  '/api/email/chat/sessions/$id': typeof ApiEmailChatSessionsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -360,6 +384,7 @@ export interface FileRoutesById {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
   '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
@@ -373,8 +398,10 @@ export interface FileRoutesById {
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
   '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
+  '/api/email/chat/sessions': typeof ApiEmailChatSessionsRouteWithChildren
   '/api/email/emails/$id': typeof ApiEmailEmailsIdRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
+  '/api/email/chat/sessions/$id': typeof ApiEmailChatSessionsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -403,6 +430,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
     | '/api/microsoft/$action'
@@ -416,8 +444,10 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/chat/sessions'
     | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
+    | '/api/email/chat/sessions/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/healthz'
@@ -444,6 +474,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
     | '/api/microsoft/$action'
@@ -457,8 +488,10 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/chat/sessions'
     | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
+    | '/api/email/chat/sessions/$id'
   id:
     | '__root__'
     | '/_protected'
@@ -486,6 +519,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
     | '/api/microsoft/$action'
@@ -499,8 +533,10 @@ export interface FileRouteTypes {
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
     | '/microsoft/connect/$token'
+    | '/api/email/chat/sessions'
     | '/api/email/emails/$id'
     | '/api/playbooks/$id/run'
+    | '/api/email/chat/sessions/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -522,6 +558,7 @@ export interface RootRouteChildren {
   MicrosoftApprovedRoute: typeof MicrosoftApprovedRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronTickRoute: typeof ApiCronTickRoute
+  ApiEmailChatRoute: typeof ApiEmailChatRouteWithChildren
   ApiEmailEmailsRoute: typeof ApiEmailEmailsRouteWithChildren
   ApiEmailStateRoute: typeof ApiEmailStateRoute
   ApiPayrollFreezeRoute: typeof ApiPayrollFreezeRoute
@@ -710,6 +747,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDataChecksRunRouteImport
       parentRoute: typeof ApiDataChecksRoute
     }
+    '/api/email/chat': {
+      id: '/api/email/chat'
+      path: '/api/email/chat'
+      fullPath: '/api/email/chat'
+      preLoaderRoute: typeof ApiEmailChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/email/emails': {
       id: '/api/email/emails'
       path: '/api/email/emails'
@@ -801,6 +845,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MicrosoftConnectTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/email/chat/sessions': {
+      id: '/api/email/chat/sessions'
+      path: '/sessions'
+      fullPath: '/api/email/chat/sessions'
+      preLoaderRoute: typeof ApiEmailChatSessionsRouteImport
+      parentRoute: typeof ApiEmailChatRoute
+    }
     '/api/email/emails/$id': {
       id: '/api/email/emails/$id'
       path: '/$id'
@@ -814,6 +865,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/playbooks/$id/run'
       preLoaderRoute: typeof ApiPlaybooksIdRunRouteImport
       parentRoute: typeof ApiPlaybooksIdRoute
+    }
+    '/api/email/chat/sessions/$id': {
+      id: '/api/email/chat/sessions/$id'
+      path: '/$id'
+      fullPath: '/api/email/chat/sessions/$id'
+      preLoaderRoute: typeof ApiEmailChatSessionsIdRouteImport
+      parentRoute: typeof ApiEmailChatSessionsRoute
     }
   }
 }
@@ -901,6 +959,29 @@ const ApiPlaybooksRouteWithChildren = ApiPlaybooksRoute._addFileChildren(
   ApiPlaybooksRouteChildren,
 )
 
+interface ApiEmailChatSessionsRouteChildren {
+  ApiEmailChatSessionsIdRoute: typeof ApiEmailChatSessionsIdRoute
+}
+
+const ApiEmailChatSessionsRouteChildren: ApiEmailChatSessionsRouteChildren = {
+  ApiEmailChatSessionsIdRoute: ApiEmailChatSessionsIdRoute,
+}
+
+const ApiEmailChatSessionsRouteWithChildren =
+  ApiEmailChatSessionsRoute._addFileChildren(ApiEmailChatSessionsRouteChildren)
+
+interface ApiEmailChatRouteChildren {
+  ApiEmailChatSessionsRoute: typeof ApiEmailChatSessionsRouteWithChildren
+}
+
+const ApiEmailChatRouteChildren: ApiEmailChatRouteChildren = {
+  ApiEmailChatSessionsRoute: ApiEmailChatSessionsRouteWithChildren,
+}
+
+const ApiEmailChatRouteWithChildren = ApiEmailChatRoute._addFileChildren(
+  ApiEmailChatRouteChildren,
+)
+
 interface ApiEmailEmailsRouteChildren {
   ApiEmailEmailsIdRoute: typeof ApiEmailEmailsIdRoute
 }
@@ -932,6 +1013,7 @@ const rootRouteChildren: RootRouteChildren = {
   MicrosoftApprovedRoute: MicrosoftApprovedRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronTickRoute: ApiCronTickRoute,
+  ApiEmailChatRoute: ApiEmailChatRouteWithChildren,
   ApiEmailEmailsRoute: ApiEmailEmailsRouteWithChildren,
   ApiEmailStateRoute: ApiEmailStateRoute,
   ApiPayrollFreezeRoute: ApiPayrollFreezeRoute,

@@ -521,3 +521,41 @@ export const dataCheckRuns = pgTable(
     index("data_check_runs_kind_idx").on(t.kind, t.startedAt),
   ],
 );
+
+/**
+ * Patient lookup built from each office's published snapshot (Stage 5D).
+ * Keyed by office + PatNum so equal PatNums in different offices never mix.
+ * Rebuilt atomically per office when the published generation changes.
+ */
+export const odPatientIndex = pgTable(
+  "od_patient_index",
+  {
+    office: text("office").notNull(),
+    patNum: bigint("pat_num", { mode: "number" }).notNull(),
+    generationId: integer("generation_id").notNull(),
+    fullName: text("full_name").notNull(),
+    preferredName: text("preferred_name"),
+    /** Lowercased "first preferred last" for word matching. */
+    nameSearch: text("name_search").notNull(),
+    emailLower: text("email_lower"),
+    phoneMobile: text("phone_mobile"),
+    phoneHome: text("phone_home"),
+    phoneWork: text("phone_work"),
+    birthDate: text("birth_date"),
+    status: text("status"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.office, t.patNum] }),
+    index("od_patient_index_email_idx").on(t.emailLower),
+    index("od_patient_index_mobile_idx").on(t.phoneMobile),
+    index("od_patient_index_home_idx").on(t.phoneHome),
+    index("od_patient_index_work_idx").on(t.phoneWork),
+  ],
+);
+
+export const odPatientIndexState = pgTable("od_patient_index_state", {
+  office: text("office").primaryKey(),
+  generationId: integer("generation_id").notNull(),
+  rows: integer("rows").notNull().default(0),
+  builtAt: timestamp("built_at", { withTimezone: true }).notNull().defaultNow(),
+});

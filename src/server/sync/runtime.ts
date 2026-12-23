@@ -229,6 +229,27 @@ export const startBackground = createServerOnlyFn(async () => {
   if (!process.env.DATABASE_URL) return;
   const { parseSyncSettings } = await import("@/lib/syncSettings");
   const s = parseSyncSettings(process.env).settings;
+  // Patient lookup index: at boot and every five minutes when a snapshot changed.
+  const indexUpkeep = async () => {
+    try {
+      const { getDb } = await import("@/lib/db");
+      const { getConfig } = await import("@/server/core");
+      const { patientIndexUpkeep } = await import(
+        "@/server/assistant/patientIndex"
+      );
+      const db = (await getDb()) as unknown as import("@/server/sync/store").Db;
+      await patientIndexUpkeep(
+        db,
+        getConfig().offices.offices.map((o) => o.slug),
+      );
+    } catch (e) {
+      console.error(`[patient-index] upkeep failed: ${(e as Error).name}`);
+    }
+  };
+  setTimeout(() => {
+    void indexUpkeep();
+    setInterval(() => void indexUpkeep(), 300000).unref?.();
+  }, s.bootDelaySec * 1000).unref?.();
   // Mail lane starts at boot regardless of Open Dental sync; checks every 15 s, polls per MAIL_POLL_SECONDS.
   setTimeout(() => {
     void mailLaneTick("boot");

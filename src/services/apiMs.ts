@@ -360,3 +360,105 @@ export const handleEmailDetail = createServerOnlyFn(
     }
   },
 );
+
+// ---------- Email assistant ----------
+
+const chatGuard = createServerOnlyFn(async (request: Request) => {
+  const g = await guard(request);
+  if ("res" in g) return { res: g.res } as const;
+  const { getChatDeps } = await import("@/server/ms/runtime");
+  return { who: g.who, chat: await getChatDeps() } as const;
+});
+
+/** Assistant availability (no model call beyond the cached availability check). */
+export const handleChatStatus = createServerOnlyFn(async (request: Request) => {
+  const g = await chatGuard(request);
+  if ("res" in g) return g.res;
+  try {
+    const a = await g.chat.model();
+    return json(
+      200,
+      a.ok ? { available: true } : { available: false, reason: a.reason },
+    );
+  } catch {
+    return json(200, {
+      available: false,
+      reason: "The email assistant is unavailable right now.",
+    });
+  }
+});
+
+/** POST /api/email/chat — Server-Sent Events: session, status, text, notice, done, error. */
+export const handleChat = createServerOnlyFn(async (request: Request) => {
+  const g = await chatGuard(request);
+  if ("res" in g) return g.res;
+  const b = await readBody(request);
+  const { runChatTurn } = await import("@/server/assistant/chat");
+  const enc = new TextEncoder();
+  const ctrl = new AbortController();
+  request.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
+  const stream = new ReadableStream<Uint8Array>({
+    async start(c) {
+      const send = (e: { type: string } & Record<string, unknown>) => {
+        try {
+          c.enqueue(
+            enc.encode(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`),
+          );
+        } catch {
+          ctrl.abort();
+        }
+      };
+      try {
+        await runChatTurn(
+          g.chat,
+          g.who,
+          { message: b.message, sessionId: b.session_id, emailId: b.email_id },
+          send,
+          ctrl.signal,
+        );
+      } catch (e) {
+        console.error(`[assistant] stream failed: ${(e as Error).name}`);
+        send({
+          type: "error",
+          message: "The assistant could not complete this answer.",
+        });
+      } finally {
+        try {
+          c.close();
+        } catch {
+          // already closed by a disconnect
+        }
+      }
+    },
+    cancel() {
+      ctrl.abort();
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    },
+  });
+});
+
+export const handleChatSessions = createServerOnlyFn(
+  async (request: Request) => {
+    const g = await guard(request);
+    if ("res" in g) return g.res;
+    const { listSessions } = await import("@/server/assistant/chat");
+    return json(200, { sessions: await listSessions(g.deps, g.who) });
+  },
+);
+
+export const handleChatSession = createServerOnlyFn(
+  async (request: Request, id: string) => {
+    const g = await guard(request);
+    if ("res" in g) return g.res;
+    if (!/^\d{1,12}$/.test(id)) return json(404, { error: "Not found." });
+    const { loadSession } = await import("@/server/assistant/chat");
+    const s = await loadSession(g.deps, g.who, Number(id));
+    return s ? json(200, s) : json(404, { error: "Not found." });
+  },
+);

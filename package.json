@@ -21,6 +21,7 @@
     "rbac:check": "bun run src/server/rbac/check.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": ">=0.60.0",
     "@aws-sdk/client-s3": "^3.1057.0",
     "@aws-sdk/s3-request-presigner": "^3.1057.0",
     "@base-ui/react": "^1.2.0",

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AssistantPanel, type OpenEmail } from "@/components/tm/assistant";
 import { Pill } from "@/components/tm/shell";
 import { api, chipCls, inputCls } from "@/components/tm/stage4";
 import { cn } from "@/lib/utils";
@@ -278,9 +279,11 @@ const SUGGESTED = [
 function Reader({
   id,
   onAsk,
+  onLoaded,
 }: {
   id: number | null;
   onAsk: (r: AssistantRequest) => void;
+  onLoaded: (e: OpenEmail | null) => void;
 }) {
   const [showQuoted, setShowQuoted] = useState(false);
   const q = useQuery({
@@ -289,6 +292,9 @@ function Reader({
     enabled: id !== null,
     retry: false,
   });
+  const loaded = q.data ? { id: q.data.id, subject: q.data.subject } : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: report the open email when it changes
+  useEffect(() => onLoaded(loaded), [loaded?.id]);
 
   if (id === null)
     return (
@@ -392,31 +398,6 @@ function Reader({
   );
 }
 
-function AgentPanel({ request }: { request: AssistantRequest | null }) {
-  return (
-    <div className="flex h-full flex-col gap-2 p-4 text-[13px]">
-      <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-        <Bot className="size-4" /> Assistant
-      </h2>
-      {request ? (
-        <div className="rounded-md border border-[var(--tm-border)] p-3">
-          <p className="text-xs text-[var(--tm-muted)]">Ready to ask about</p>
-          <p className="font-medium">{request.subject || "(no subject)"}</p>
-          <p className="mt-1">“{request.question}”</p>
-        </div>
-      ) : (
-        <p className="text-[var(--tm-muted)]">
-          Open an email and choose a suggested question to bring it here.
-        </p>
-      )}
-      <p className="text-xs text-[var(--tm-muted)]">
-        The email assistant arrives in the next stage. It will only see
-        mailboxes you are allowed to see.
-      </p>
-    </div>
-  );
-}
-
 type View = "inbox" | "email" | "agent";
 
 export function EmailWorkspace() {
@@ -429,7 +410,10 @@ export function EmailWorkspace() {
   const [mailbox, setMailbox] = useState("all");
   const [selected, setSelected] = useState<number | null>(null);
   const [view, setView] = useState<View>("inbox");
-  const [ask, setAsk] = useState<AssistantRequest | null>(null);
+  const [ask, setAsk] = useState<{ key: number; question: string } | null>(
+    null,
+  );
+  const [openEmail, setOpenEmail] = useState<OpenEmail | null>(null);
 
   if (state.isLoading) return <Skeleton className="h-[70vh] w-full" />;
   if (state.error || !state.data)
@@ -494,9 +478,10 @@ export function EmailWorkspace() {
             key={selected ?? "none"}
             id={selected}
             onAsk={(r) => {
-              setAsk(r);
+              setAsk({ key: Date.now(), question: r.question });
               setView("agent");
             }}
+            onLoaded={setOpenEmail}
           />
         </section>
         <section
@@ -505,7 +490,14 @@ export function EmailWorkspace() {
             "xl:border-l xl:border-[var(--tm-border)]",
           )}
         >
-          <AgentPanel request={ask} />
+          <AssistantPanel
+            openEmail={openEmail}
+            ask={ask}
+            onOpenEmail={(id) => {
+              setSelected(id);
+              setView("email");
+            }}
+          />
         </section>
       </div>
       <p className="text-xs text-[var(--tm-muted)]">

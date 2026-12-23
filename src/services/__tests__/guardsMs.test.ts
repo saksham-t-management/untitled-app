@@ -56,6 +56,19 @@ describe("Microsoft 365 entry-point guards", () => {
     );
     expect(m).not.toMatch(/console\.[a-z]+\(/);
   });
+  it("assistant endpoints use the platform guard; identity never comes from the request body", () => {
+    for (const n of ["handleChat", "handleChatStatus"])
+      expect(get(n), n).toMatch(/await chatGuard\(request\)/);
+    for (const n of ["handleChatSessions", "handleChatSession"])
+      expect(get(n), n).toMatch(/await guard\(request\)/);
+    expect(src).toMatch(/const chatGuard[\s\S]{0,200}await guard\(request\)/);
+    expect(get("handleChat")).toMatch(/runChatTurn\(\s*g\.chat,\s*g\.who,/);
+    expect(get("handleChat")).not.toMatch(/b\.(owner|who|user)/);
+    const tools = readFileSync("src/server/assistant/tools.ts", "utf8");
+    expect(tools).not.toMatch(
+      /INSERT|UPDATE|DELETE|mailRead|openMailbox|clientFor|OdClient|fetch\(/,
+    );
+  });
   it("Check now only queues background work", () => {
     expect(get("handleMsAction")).toMatch(/requestMailboxCheck[\s\S]*kickMail/);
     expect(get("handleMsAction")).not.toMatch(/checkMailbox\(/);

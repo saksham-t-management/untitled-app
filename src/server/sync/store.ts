@@ -179,7 +179,26 @@ export function createSyncStore(db: Db) {
       const r = await db.execute(sql`SELECT od_publish(${gen}, ${m.complete},
         ${JSON.stringify(m.counts)}::jsonb, ${JSON.stringify(m.coverage)}::jsonb,
         ${JSON.stringify(m.failures)}::jsonb, ${JSON.stringify(m.findings)}::jsonb) AS r`);
-      return rowsOf<{ r: "published" | "stale" }>(r)[0].r;
+      const result = rowsOf<{ r: "published" | "stale" }>(r)[0].r;
+      if (result === "published") {
+        // Patient lookup follows the published snapshot; a failure here never fails the publish.
+        try {
+          const o = rowsOf<{ office: string }>(
+            await db.execute(
+              sql`SELECT office FROM od_generations WHERE id = ${gen}`,
+            ),
+          )[0];
+          const { rebuildPatientIndex } = await import(
+            "@/server/assistant/patientIndex"
+          );
+          if (o) await rebuildPatientIndex(db, o.office, gen);
+        } catch (e) {
+          console.error(
+            `[patient-index] rebuild after publish failed: ${(e as Error).name}`,
+          );
+        }
+      }
+      return result;
     },
 
     async fail(
