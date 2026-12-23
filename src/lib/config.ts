@@ -1,0 +1,127 @@
+import { type EnvMap, parseOffices } from "@/lib/offices";
+
+/** Open Dental's published public demo keys — never allowed in production. */
+export const PUBLIC_DEMO_KEYS = new Set([
+  "NFF6i0KrXrxDkZHt",
+  "VzkmZEaUWOjnQX2z",
+]);
+
+const PLACEHOLDER =
+  /^(changeme|change-me|todo|xxx+|placeholder|example|your[-_ ].*|<.*>|\*+|replace.*)$/i;
+
+export const isPlaceholder = (v: string | undefined) =>
+  !!v && PLACEHOLDER.test(v.trim());
+
+export const flag = (v: string | undefined, dflt = false) =>
+  v == null || v.trim() === "" ? dflt : /^(1|true|yes|on)$/i.test(v.trim());
+
+export type ConfigReport = {
+  production: boolean;
+  errors: string[];
+  warnings: string[];
+  openAccess: boolean;
+  featureExtendedTabs: boolean;
+  timezone: string;
+  allowedDomains: string[];
+};
+
+export function parseDomains(v: string | undefined): string[] {
+  return (v ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+}
+
+export function validTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function validateConfig(env: EnvMap): ConfigReport {
+  const production = env.NODE_ENV === "production";
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const offices = parseOffices(env);
+  errors.push(...offices.errors);
+
+  const authEnabled = flag(env.AIS_AUTH_ENABLED, true);
+  const timezone = (env.PLAYBOOK_TZ ?? "").trim() || "America/New_York";
+  if (!validTimezone(timezone))
+    errors.push(`PLAYBOOK_TZ "${timezone}" is not a valid timezone.`);
+
+  if (env.PORT && !/^\d+$/.test(env.PORT))
+    errors.push("PORT must be a number.");
+  if (
+    env.LOG_LEVEL &&
+    !/^(fatal|error|warn|info|debug|trace)$/.test(env.LOG_LEVEL)
+  )
+    errors.push("LOG_LEVEL must be one of fatal,error,warn,info,debug,trace.");
+  if (env.PUBLIC_URL && !/^https?:\/\/[^\s]+$/.test(env.PUBLIC_URL))
+    errors.push("PUBLIC_URL must be an absolute http(s) URL.");
+  if (flag(env.USE_FIXTURE) && production)
+    errors.push("USE_FIXTURE cannot be enabled in production.");
+
+  for (const o of offices.offices) {
+    if (!o.credentials) continue;
+    for (const [label, v] of [
+      ["developer", o.credentials.developerKey],
+      ["customer", o.credentials.customerKey],
+    ] as const) {
+      if (isPlaceholder(v))
+        errors.push(`${o.slug}: ${label} key is a placeholder value.`);
+      if (production && PUBLIC_DEMO_KEYS.has(v))
+        errors.push(
+          `${o.slug}: ${label} key is the public Open Dental demo key.`,
+        );
+    }
+  }
+
+  if (production && !authEnabled)
+    errors.push(
+      "Production requires sign-in: AIS_AUTH_ENABLED must not be false.",
+    );
+  if (offices.offices.length === 0)
+    warnings.push(
+      "No offices configured (set OD_LOCATIONS and per-office keys).",
+    );
+  for (const o of offices.offices)
+    if (o.status === "pending")
+      warnings.push(`${o.slug}: awaiting Open Dental keys.`);
+
+  return {
+    production,
+    errors,
+    warnings,
+    openAccess: !authEnabled,
+    featureExtendedTabs: flag(env.FEATURE_EXTENDED_TABS),
+    timezone,
+    allowedDomains: parseDomains(env.ALLOWED_EMAIL_DOMAINS),
+  };
+}
+
+export function emailAllowed(email: string, domains: string[]): boolean {
+  if (domains.length === 0) return true;
+  const d = email.toLowerCase().split("@")[1] ?? "";
+  return domains.includes(d);
+}
+
+/** Strip control chars and cap length for audit fields. */
+export function sanitize(v: unknown, max = 200): string {
+  return (
+    String(v ?? "")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .slice(0, max)
+  );
+}
+
+/** First X-Forwarded-For hop (set by the platform proxy), else X-Real-IP. */
+export function clientIp(headers: Headers): string | null {
+  const xff = headers.get("x-forwarded-for");
+  if (xff) return sanitize(xff.split(",")[0].trim(), 64) || null;
+  return sanitize(headers.get("x-real-ip") ?? "", 64) || null;
+}
