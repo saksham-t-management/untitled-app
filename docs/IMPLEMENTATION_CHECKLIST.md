@@ -3,7 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Awaiting secrets** · **Live-verified** · **Blocked** (platform constraint).
 Nothing is **Live-verified**. No Open Dental credentials have been supplied.
 
-Test run (stage 3 review fixes): 22 test files, 207 tests passing (200 from stages 1–3, all retained, + 7 regressions). Typecheck and lint clean for changed files. Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Client bundles for every changed page compile in the dev server without import-protection errors. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Application tables are never touched.
+Test run (stage 4): 26 test files, 256 tests passing (207 from stages 1–3, all retained, + 49 new Stage 4 tests in 4 files). Typecheck clean (`tsc --noEmit`); Biome clean for every Stage 4 file. Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Every changed page and component compiles in the dev server without import-protection errors; all 14 new API routes answer 401 when signed out and 405 for wrong methods. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Stage 4 adds a synthetic Open Dental made of throw-away Postgres schemas (`tm_od_*`): ShortQuery text is checked by the production read-only guard and then executed there, so the real SQL is exercised. Email tests use an isolated SMTP capture service on 127.0.0.1; no message is sent to a real recipient.
+
+Previous run (stage 3 review fixes): 22 files, 207 tests.
 
 ## Stage 1 — foundation
 
@@ -103,6 +105,111 @@ Regression tests (`src/server/sync/__tests__/sync.test.ts`, `src/server/od/__tes
 
 Regression tests: malformed ledger rows (missing alias, invalid date, unparseable and nonfinite amounts, invalid/null provider, invalid flag) and malformed AR rows each preserve the last good cache; unavailable vs genuinely empty paysplits/claimprocs/procedurelogs; null propagation through selection totals and CSV; partially paid and received-but-underpaid claims; ledger upkeep queued, deduplicated and executed while a full sync holds the sync lane; a planned procedure outranking a lower-value completed one.
 
+## Stage 4 — Daily SnapShot, payroll, morning schedule, report emails, data checks
+
+### 1. Shared report infrastructure
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Durable artifacts record type, period, creation time, responsible account/job, source times, office coverage, financial source, completeness, intended cutoff, actual capture, frozen | `report_artifacts` extended (`period_key`, `job_ref`, `cutoff_at`, `captured_at`, `source_times`, `office_coverage`, `financial_source`, `completeness`, `complete`, `late`); migration `0005` | Implemented · Controlled-tested |
+| Frozen artifacts unique per (kind, format, period) and never overwritten | partial unique index `report_artifacts_frozen_uq` + `INSERT … ON CONFLICT DO NOTHING` (`insertFrozen`) | Implemented · Controlled-tested (two concurrent freezes → one row) |
+| Storage of JSON/CSV/PDF | JSON and CSV as text, PDFs as base64 text in Postgres. Object storage was not provisioned: artifacts are small (one-page sheet ≈ 15 KB) | Implemented (platform object storage not needed at this size; see limitations) |
+| Branded readable PDFs, no new visual design | Dependency-free PDF writer (Helvetica, WinAnsi, vector shapes) with the existing wordmark (brand square “T”, T Management, tagline, `#013066`) | Implemented · Controlled-tested · samples in `docs/samples/` |
+| Correct CSV escaping; unavailable never 0 | RFC 4180 + formula guard reused; unavailable written as `unavailable` | Implemented · Controlled-tested |
+| Practice timezone default America/New_York | `zonedInstant` / `practiceClock` (DST-safe) | Implemented · Controlled-tested (Dec and Jul, March DST) |
+| Page reads use stored data only; only background jobs read Open Dental | caches filled by `np` / `prior` / `sched` / `ledger` jobs and the capture job; page/API code imports no Open Dental client (static test) and makes no external request (fetch spy + synthetic-service request counter) | Implemented · Controlled-tested |
+
+### 2. Daily SnapShot
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Overview card: date (default practice today), Show current figures, Download PDF, Export CSV, sortable headings with remembered sort, refresh every 5 min | `DailySnapshotCard` (`src/components/tm/stage4.tsx`); sort kept in browser storage (a UI preference, not data) | Implemented. Browser check not possible here |
+| Per-office columns incl. projected production on today's sheet | `officeRow` (`src/server/stage4/snapshot.ts`) | Implemented · Controlled-tested |
+| Reference-office mapping; unconfigured / awaiting keys / unavailable identified, never zero | states `unconfigured`, `pending`, `unavailable`, `partial`; values null; banner + PDF “DATA INCOMPLETE” | Implemented · Controlled-tested |
+| Production = Tot Prod; collections = patient splits + insurance checks by CheckDate (not Total Income); complete ledger preferred; raw fallback with notice | `officeFinancials` | Implemented · Controlled-tested (collections 1130 vs Ins Income 999 ignored) |
+| New patients = first completed appointment ever, upstream aggregate | `S4_SQL.newPatients` (MIN(AptDateTime) over AptStatus 2 per patient) | Implemented · Controlled-tested (creation date, first procedure and IsNewPatient all ignored) |
+| New-patient cadence 30 min / 6 h / ≈weekly for ten earlier months; recount at cutoff preparation | `dueNpMonths`, cutoff `prepareCutoff` queues a forced recount, capture recounts again | Implemented · Controlled-tested |
+| Working days: explicit per YYYY-MM (prior-year too), closed dates, weekdays otherwise, elapsed capped | `monthWorkingDays`, `elapsedWorkingDays`, Settings editor | Implemented · Controlled-tested |
+| Totals, daily average, monthly projection, annualized; ratios recomputed; zero denominators unavailable | `assembleSheet` | Implemented · Controlled-tested |
+| Prior-year: cached read-only production (fees×units + adjustments − received/supplemental write-offs) per office/month, 7-day age, 6-hourly upkeep, overrides (production / working days / daily) take priority, derived daily average, saved sheets keep the captured comparison | `fetchPriorYear`, `duePriorMonths`, `priorYearFigures` | Implemented · Controlled-tested |
+| Projected production (today only): completed month net production + Scheduled-appointment TP work; ProcFee×(UnitQty+BaseUnits) − Discount − DiscountPlanAmt − cap estimates (8) − PPO estimates (6) only with `ReportPandIschedProdSubtractsWO`; override when set; fees once; 15-min refresh + at cutoff | `S4_SQL.schedFees` / `schedWriteoffs`, `scheduledNet` | Implemented · Controlled-tested (two estimates on one procedure, past-but-Scheduled included, next month / completed excluded, preference on/off) |
+| CSV in UI order, Totals, cents, no summary rows; PDF/email in production order, one page | `snapshotCsv`, `renderSnapshotPdf` | Implemented · Controlled-tested |
+| Default order MTD production desc, unavailable last; repeated clicks reverse | `sortOffices`, `nextSort` | Implemented · Controlled-tested |
+
+### 3. Daily cutoff and historical sheets
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| One cutoff sheet per date; cutoff = send time or earlier “Figures as of” | `snapshot_cutoffs` (earliest wins), registered from Daily SnapShot schedules | Implemented · Controlled-tested |
+| Weekly/monthly use period-ending date | weekly → day before the send day; monthly → last day of previous month (`snapshotReportDate`) | Implemented |
+| Preparation 3 h before, every 10 min, max 180 min; queue office updates, repairs, recounts; full rebuild only if expected to finish before cutoff | `advanceCutoffs`, `prepareCutoff` (uses the last full rebuild's duration × 1.25) | Implemented · Controlled-tested |
+| At cutoff: fresh ledger, new patients, scheduled production; retry unavailable offices every 2 min for 10 min | `runCapture` + job `defer` | Implemented · Controlled-tested |
+| Fallback: regular read from preceding hour, else last pulled data with notices; unknown stays unavailable; reasons + remedies recorded | `runCapture` finalize | Implemented · Controlled-tested |
+| Page, PDF and email use the same saved sheet; later postings don't change it; live=1 bypasses; past dates without artifacts computed | `getSheet`, `sheetFromArtifact` | Implemented · Controlled-tested |
+| Restart across cutoff captures on return and records the later time | boot tick → `advanceCutoffs` → capture; `late` flag + notice | Implemented · Controlled-tested |
+| Not “complete” because a PDF exists | `complete` derived from office states only | Implemented · Controlled-tested |
+
+### 4. Payroll reporting
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Payroll page: monthly, configured pay period, custom range; offices with provider rows and totals; provider selection; daily detail ≤92 days; summary and daily CSV; current vs frozen; changes since frozen (Δ Tot Prod, Δ Total Income) | `src/routes/_protected/payroll.tsx`, `buildPayrollReport`, `payrollDeltas`, CSV builders | Implemented · Controlled-tested (logic). Browser check not possible here |
+| Stage 3 provider definitions and unavailable handling reused | `providerReportFor` | Implemented |
+| Monthly freeze day 1–28 at 06:00; weekly / biweekly / semimonthly / explicit (≤62 days); 1–14 day freeze delay | `validatePayrollSettings`, `payPeriodsBetween` | Implemented · Controlled-tested (1 & 16, 9 & 24 examples) |
+| Freeze workflow: queue 90 min before; require post-period refresh, wait ≤3 h; stale offices recorded; exactly once; never rebuilt; calendar changes keep freezes; >7 days missed not automatic; manual Freeze now for eligible ended periods; future / frozen / custom / unconfigured rejected; manual late labelled | `advanceFreezes`, `freezeEligibility`, `freezePeriod`, `listPeriods` | Implemented · Controlled-tested |
+
+### 5. Morning schedule PDF
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Tabloid landscape (1224×792 pt), one page per office in acronym order; direct read-only queries at send time | `readOfficeSchedule`, `renderMorningPdf` | Implemented · Controlled-tested |
+| Operatories in source order; columns only with appointments or operatory-specific blockouts; office-wide blockouts add no columns; missing operatories get fallback columns | `layoutSchedule` | Implemented · Controlled-tested |
+| Pattern length × 5 min; overlapping appointments in lanes; time grid | `layoutSchedule` lanes per overlap cluster | Implemented · Controlled-tested |
+| Statuses Scheduled / Complete / ASAP only | `AptStatus IN (1, 2, 4)` | Implemented · Controlled-tested (broken, planned, note excluded) |
+| First name + last initial; only `LEFT(LName, 1)` queried; Dr. Lastname / hygienist full name; no goals or confirmation dots | `patientLabel`, `providerLabel` | Implemented · Controlled-tested (surnames absent from queries and PDF) |
+| Production: gross incl. units − estimated/actual write-offs; procedure adjustments only with `ApptModuleAdjustmentsInProd`; hygiene assignments preserved; office/provider totals; procedure descriptions; provider / override / blockout colours, types, notes | `buildSchedule` | Implemented · Controlled-tested |
+| Retry once after 1 min; keep page with a plain-language error; technical detail to DATA_ALERT_EMAILS; scheduled sends skip empty days, Run now sends | `composeMorning` | Implemented · Controlled-tested |
+
+### 6. Playbooks and SMTP
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Settings: create, list, edit, delete, enable/disable, Run now | `PlaybooksPanel` + `/api/playbooks*` | Implemented. Browser check not possible here |
+| Metrics: Daily SnapShot PDF, frozen payroll, AR aging (body + CSV with read dates), morning schedule, Production & Collections per office; cadences per metric (morning daily only); payroll sends each newly frozen period once | `METRICS`, metric composers in `src/server/stage4/playbooks.ts` | Implemented · Controlled-tested |
+| Scheduler every minute in practice time; durable jobs, leases, retries, duplicate prevention; external `/api/cron/tick` also wakes it | `opsTick` (own lane, 60 s), ops job kinds `capture`/`playbook`/`freeze`/`check` on the shared `jobs` table; `playbook_sends` unique (schedule, period) | Implemented · Controlled-tested (scheduler step and drain; the in-process timer itself is not unit-tested) |
+| Recipients: creator's account email mandatory, resolved server-side, cannot be removed or redirected; ≤25 extras | `validatePlaybook`, `deliveryList`; API rejects creator changes | Implemented · Controlled-tested |
+| Persisted schedule, next due, preparation state, cutoff, sending state, attempts, last result/error, sent period and artifact | `playbooks`, `playbook_sends` | Implemented · Controlled-tested |
+| Run now: SnapShot uses stored/saved figures only; morning schedule reads directly | per-metric composers | Implemented · Controlled-tested (no Open Dental request for SnapShot Run now) |
+| SMTP_SERVER/PORT/USERNAME/PASSWORD, STARTTLS (implicit TLS on 465), credentials server-side | `src/server/stage4/mail.ts` (Node `net`/`tls`; plain text refused except to a loopback capture service) | Implemented · Controlled-tested (capture service) · Awaiting secrets |
+| Incomplete SnapShot: `[DATA INCOMPLETE]` subject; body and PDF name affected offices; details to DATA_ALERT_EMAILS | `composeSnapshot`, `sendAlert` | Implemented · Controlled-tested |
+
+### 7. Report reconciliation and copy checks
+
+| Requirement | Implementation | Status |
+|---|---|---|
+| Scheduled (23:45 / 03:30) and manual runs; no overlapping runs | `advanceChecks`, unique running index + job dedupe | Implemented · Controlled-tested |
+| Independent read-only baseline equivalent to QR62314 (labelled as such): fees×units, adjustments by own date/provider, received/supplemental write-offs by DateCP, patient payments by PayDate + finalized checks by CheckDate, hidden providers excluded, first completed procedure excl. D9986/D9987, D0120/D0140/D0150/ZCA031–034 daily/MTD counts | `BASELINE_SQL`, `baselineFigures` | Implemented · Controlled-tested |
+| Current / MTD / YTD comparisons incl. provider net production; >0.005 or any count difference = finding; discrepancies preserved | `applicationFigures`, `compareFigures` | Implemented · Controlled-tested (collections and new-patient definition differences reported, not redefined) |
+| Formatted amounts and base64 printable columns | `baselineValue`, `baselineText` | Implemented · Controlled-tested |
+| Copy check inside advertised windows (payments window, payment splits, appointment window, census-wide adjustments when complete); drill-down by record ID; missing / outdated / removed; newer not a finding; examples, timestamps, per-office status | `copyCheckOffice` | Implemented · Controlled-tested |
+| Not claimed: deleted-payment splits, roster-scoped procedure/claim-procedure histories, documents/notes/sheets | `COPY_NOT_COVERED`, shown in UI | Implemented |
+| Findings on Overview and office pages; alerts to DATA_ALERT_EMAILS | `DataChecksPanel` | Implemented · Controlled-tested (alert); UI not browser-checked |
+
+### 8. API and configuration
+
+All endpoints implemented with the shared viewer/domain/configuration checks; mutations also require write access (`requireAppAccess("write")`). Verified by a static guard test and by curl (401 signed out, 405 wrong method):
+`GET /api/daily-snapshot?date=&live=1`, `GET /api/daily-snapshot.pdf?date=&live=1`, `GET/PUT /api/daily-snapshot/settings`, `GET /api/payroll/periods`, `GET/PUT /api/payroll/settings`, `GET /api/payroll/report`, `GET /api/payroll/report.csv`, `POST /api/payroll/freeze`, `GET /api/playbooks/metrics`, `GET/POST /api/playbooks`, `PUT/DELETE /api/playbooks/:id`, `POST /api/playbooks/:id/run`, `GET /api/data-checks`, `POST /api/data-checks/run?kind=report|copy`.
+
+Settings page, `.env.example` and the manifest now include SMTP_* (no longer “reserved”), DATA_ALERT_EMAILS, DATA_CHECKS, REPORT_CHECK_TIME, COPY_CHECK_TIME, COPY_CHECK_DAYS, SNAPSHOT_PREP_*, SNAPSHOT_CUTOFF_*, SNAPSHOT_FALLBACK_READ_MINUTES, NEW_PATIENTS_*, PRIOR_YEAR_*, SCHEDULED_PRODUCTION_MINUTES, PAYROLL_FREEZE_*, MORNING_SCHEDULE_RETRY_SECONDS, PLAYBOOK_SEND_*. Existing LEDGER_* settings are reused (no duplicate ledger variables). Invalid values are startup errors; SMTP gaps are warnings.
+
+### Stage 4 tests (controlled)
+
+`src/server/stage4/__tests__/snapshot.test.ts` (16), `ops.test.ts` (13), `delivery.test.ts` (17), `src/services/__tests__/guards4.test.ts` (3): working days and DST; prior-year overrides; totals/averages/projections and zero denominators; sorting and CSV; one-page PDF content; first-completed-appointment counts; scheduled-production discounts, units, estimates and preference; prior-year production; stored-data-only reads; cutoff preparation, retry window, regular-read fallback, saved stability, live override, delayed capture after restart, reclaimed abandoned job; payroll boundaries, freeze wait/stale offices, unique concurrent freezes, ineligible/late captures, missed freezes, comparisons, calendar changes; morning layout, lanes, blockouts, fallback columns, privacy, retry and skip rules; recipients, cadence, retries and duplicate-send prevention; missed-schedule recovery; SnapShot `[DATA INCOMPLETE]` delivery; payroll delivered once per frozen period; reconciliation findings; copy-check classification; overlapping-run prevention.
+
+### Visual review
+
+Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` and `docs/samples/morning-schedule-sample.pdf` (synthetic data) and inspected as rendered pages: the SnapShot fits one landscape page with the incomplete banner, all 13 reference offices, totals and summary rows; the morning schedule shows the time grid, lanes, lunch across columns only, an operatory-specific meeting blockout, a fallback column and an unavailable-office page. Web screens (Overview card, Payroll page, Settings panels, data-check panels) were **not** visually reviewed: no browser is available in this sandbox.
+
 ## Known limitations
 - **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and falls back to a full rebuild.
 - **Deleted appointments, claims and payments** are not detectable through modified-since filters. They disappear at the next full rebuild (every 24 h by default). Deleted procedures, adjustments and claim procedures are handled by replacing the affected patients' histories.
@@ -115,12 +222,20 @@ Regression tests: malformed ledger rows (missing alias, invalid date, unparseabl
 - **Visual review** of Stage 3 screens is still pending: no browser is available in this sandbox. Changed client modules compile in the dev server without import-protection errors.
 - **Live verification** of all Stage 2 and Stage 3 work, including these fixes, is still pending (no credentials).
 - **Screens** were not checked in a browser (no browser in this sandbox).
+- **Stage 4 pending credentials**: Open Dental keys (all Stage 4 queries, including preference names `ReportPandIschedProdSubtractsWO` and `ApptModuleAdjustmentsInProd`, the `schedule`/`scheduleop`/`definition` blockout tables, `IsHiddenReport`, `IsPartial`, `WriteOffEstOverride`) are exercised only against the synthetic Postgres-backed service; MySQL-specific behaviour (e.g. column types returned by ShortQuery, base64 columns) is verified only with synthetic responses. SMTP credentials (`SMTP_*`) and `DATA_ALERT_EMAILS` are not set, so no real email has been sent; deliveries record “Email is not configured” until they are.
+- **QR62314**: the baseline is an independently written equivalent; the original SQL text was not available, so exact parity with Open Dental's report is unverified.
+- **Copy check scope**: windows advertised by pulls only; deleted-payment splits, roster-scoped procedure/claim-procedure histories, and documents/notes/sheets are not claimed.
+- **Artifact storage**: PDFs are stored as base64 in Postgres rather than platform object storage (not provisioned; sizes are small). Large-scale retention may later move to object storage.
+- **Scheduling** of cutoffs, deliveries, freezes and checks depends on the server process (60 s operations tick) or the external `/api/cron/tick`. If the platform idles the server across a send time, sends and captures happen when it wakes, with the later time recorded.
+- **Delivery after a crash mid-send**: a send left in “sending” for over 20 minutes is retried; if the original message had actually been accepted, a duplicate is possible in that narrow case.
+- **Members/recipients**: the creator's email comes from the platform sign-in. In development open-access mode there is no account email, so schedules cannot be created there.
 
 ## Not built yet (later stages, not claimed)
-PDF exports, Daily SnapShot, payroll freezes, playbooks and SMTP sending, Microsoft 365 inboxes, AI assistant.
+Microsoft 365 inboxes and the AI email assistant (Stage 5+, not started).
 
 ## Configuration you need to add (then restart)
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).
 2. `ALLOWED_EMAIL_DOMAINS`.
 3. Recommended: `SYNC_CRON_SECRET` (random, ≥ 24 characters), and an external scheduler calling `POST <app URL>/api/cron/tick` every 5–10 minutes with header `Authorization: Bearer <secret>`.
 4. Optional tuning: every `OD_*` / `SYNC_*` value listed on the Settings page and in `.env.example` (defaults match the specification).
+5. Stage 4 email: `SMTP_SERVER`, `SMTP_PORT` (587 STARTTLS or 465 TLS), `SMTP_USERNAME` (also the From address), `SMTP_PASSWORD`; and `DATA_ALERT_EMAILS` for operational alerts. Optional: the Stage 4 timing settings listed in `.env.example`.

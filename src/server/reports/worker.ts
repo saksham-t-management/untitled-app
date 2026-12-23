@@ -3,6 +3,17 @@ import { practiceToday } from "@/lib/dates";
 import type { Office } from "@/lib/offices";
 import type { ReportSettings } from "@/lib/reportSettings";
 import type { SyncSettings } from "@/lib/syncSettings";
+import { parseStage4Settings, type Stage4Settings } from "@/lib/stage4Settings";
+import {
+  dueNpMonths,
+  duePriorMonths,
+  dueScheduled,
+  readCache,
+  readCaches,
+  refreshNewPatients,
+  refreshPriorYear,
+  refreshScheduled,
+} from "@/server/stage4/caches";
 import { type FetchLike, OdClient } from "@/server/od/client";
 import { arIsStale, readAr, refreshAr } from "@/server/reports/ar";
 import {
@@ -26,9 +37,16 @@ export type ReportDeps = {
   now?: () => Date;
   workerId: string;
   log?: (m: string) => void;
+  s4?: Stage4Settings;
 };
 
-function clientFor(deps: ReportDeps, office: Office, signal?: AbortSignal) {
+const s4Of = (deps: ReportDeps) => deps.s4 ?? parseStage4Settings({}).settings;
+
+export function clientFor(
+  deps: ReportDeps,
+  office: Office,
+  signal?: AbortSignal,
+) {
   if (!office.credentials) throw new Error("Office has no credentials");
   return new OdClient({
     office: office.slug,
@@ -66,6 +84,37 @@ export async function scheduleReportTasks(
       await deps.tasks.enqueue("ledger", o.slug, { reason: "schedule" }, 60);
       queued.push(`ledger:${o.slug}`);
     }
+    if (deps.report.ledgerEnabled) {
+      const s4 = s4Of(deps);
+      if (
+        dueNpMonths(await readCaches(deps.db, "np", o.slug), today, now, s4)
+          .length
+      ) {
+        await deps.tasks.enqueue("np", o.slug, { reason: "schedule" }, 62);
+        queued.push(`np:${o.slug}`);
+      }
+      if (
+        duePriorMonths(
+          await readCaches(deps.db, "prior", o.slug),
+          today,
+          now,
+          s4,
+        ).length
+      ) {
+        await deps.tasks.enqueue("prior", o.slug, { reason: "schedule" }, 80);
+        queued.push(`prior:${o.slug}`);
+      }
+      if (
+        dueScheduled(
+          await readCache(deps.db, "sched", o.slug, today.slice(0, 7)),
+          now,
+          s4,
+        )
+      ) {
+        await deps.tasks.enqueue("sched", o.slug, { reason: "schedule" }, 61);
+        queued.push(`sched:${o.slug}`);
+      }
+    }
     if (
       opts.arCheck &&
       arIsStale(await readAr(deps.db, o.slug), now, deps.report.arRefreshHours)
@@ -96,6 +145,46 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
       { force: t.payload.force },
     );
   }
+  if (t.kind === "np" || t.kind === "prior" || t.kind === "sched") {
+    const s4 = s4Of(deps);
+    const client = clientFor(deps, office, signal);
+    if (t.kind === "sched")
+      return refreshScheduled(
+        deps.db,
+        client,
+        t.office,
+        today.slice(0, 7),
+        deps.report,
+      );
+    if (t.kind === "np") {
+      const months = t.payload.force
+        ? (t.payload.months ?? [today.slice(0, 7)])
+        : dueNpMonths(
+            await readCaches(deps.db, "np", t.office),
+            today,
+            now,
+            s4,
+          );
+      return refreshNewPatients(
+        deps.db,
+        client,
+        t.office,
+        months,
+        today,
+        deps.report,
+      );
+    }
+    const months = t.payload.force
+      ? (t.payload.months ?? [])
+      : duePriorMonths(
+          await readCaches(deps.db, "prior", t.office),
+          today,
+          now,
+          s4,
+        );
+    return refreshPriorYear(deps.db, client, t.office, months, deps.report);
+  }
+  if (t.kind !== "ar") return { skipped: `unknown task ${t.kind}` };
   return refreshAr(
     deps.db,
     clientFor(deps, office, signal),

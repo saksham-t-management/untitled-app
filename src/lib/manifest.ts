@@ -1,4 +1,5 @@
 import { REPORT_INT_SETTINGS } from "@/lib/reportSettings";
+import { STAGE4_INT_SETTINGS } from "@/lib/stage4Settings";
 import { SYNC_INT_SETTINGS } from "@/lib/syncSettings";
 
 export type ManifestEntry = {
@@ -10,7 +11,7 @@ export type ManifestEntry = {
   feature: string;
   afterChange: string;
   stage1: "used" | "replaced" | "reserved";
-  intro?: "stage1" | "stage2" | "stage3";
+  intro?: "stage1" | "stage2" | "stage3" | "stage4";
 };
 
 const SYNC_PURPOSE: Record<string, string> = {
@@ -206,13 +207,14 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
   },
   {
     name: "SMTP_SERVER",
-    purpose: "Outgoing mail host",
+    purpose: "Outgoing mail host (STARTTLS required; implicit TLS on port 465)",
     secret: false,
     default: "smtp.gmail.com",
     validation: "host",
-    feature: "Report emails (later stage)",
+    feature: "Report emails",
     afterChange: "Restart",
-    stage1: "reserved",
+    stage1: "used",
+    intro: "stage4",
   },
   {
     name: "SMTP_PORT",
@@ -220,19 +222,21 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     secret: false,
     default: "587",
     validation: "integer",
-    feature: "Report emails (later stage)",
+    feature: "Report emails",
     afterChange: "Restart",
-    stage1: "reserved",
+    stage1: "used",
+    intro: "stage4",
   },
   {
     name: "SMTP_USERNAME",
-    purpose: "Mail login",
+    purpose: "Mail login (also the From address)",
     secret: true,
     default: "(none)",
     validation: "text",
-    feature: "Report emails (later stage)",
+    feature: "Report emails",
     afterChange: "Restart",
-    stage1: "reserved",
+    stage1: "used",
+    intro: "stage4",
   },
   {
     name: "SMTP_PASSWORD",
@@ -240,9 +244,10 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     secret: true,
     default: "(none)",
     validation: "text",
-    feature: "Report emails (later stage)",
+    feature: "Report emails",
     afterChange: "Restart",
-    stage1: "reserved",
+    stage1: "used",
+    intro: "stage4",
   },
   {
     name: "FEATURE_EXTENDED_TABS",
@@ -364,5 +369,61 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     afterChange: "Restart",
     stage1: "used" as const,
     intro: "stage3" as const,
+  })),
+  {
+    name: "DATA_ALERT_EMAILS",
+    purpose:
+      "Operational alerts (incomplete sheets, unreadable offices, check findings, delivery failures)",
+    secret: false,
+    default: "(empty = alerts only logged)",
+    validation: "comma-separated email addresses",
+    feature: "Alerts",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage4",
+  },
+  {
+    name: "DATA_CHECKS",
+    purpose: "Run scheduled report reconciliation and copy checks",
+    secret: false,
+    default: "true",
+    validation: "true/false",
+    feature: "Data checks",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage4",
+  },
+  {
+    name: "REPORT_CHECK_TIME",
+    purpose: "Daily report reconciliation time (practice time)",
+    secret: false,
+    default: "23:45",
+    validation: "HH:MM",
+    feature: "Data checks",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage4",
+  },
+  {
+    name: "COPY_CHECK_TIME",
+    purpose: "Daily copy check time (practice time)",
+    secret: false,
+    default: "03:30",
+    validation: "HH:MM",
+    feature: "Data checks",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage4",
+  },
+  ...Object.values(STAGE4_INT_SETTINGS).map((v) => ({
+    name: v.env,
+    purpose: v.purpose,
+    secret: false,
+    default: String(v.def),
+    validation: `whole number ${v.min}–${v.max}`,
+    feature: v.feature,
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage4" as const,
   })),
 ];

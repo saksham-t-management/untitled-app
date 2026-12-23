@@ -7,6 +7,9 @@ type G = typeof globalThis & {
     lastTickAt: string | null;
     lastTickError: string | null;
     reportsDraining?: boolean;
+    opsDraining?: boolean;
+    lastOpsAt?: string | null;
+    lastOpsError?: string | null;
     lastArCheckAt?: number;
   };
 };
@@ -56,16 +59,59 @@ export const getReportDeps = createServerOnlyFn(async () => {
   const { createTaskQueue } = await import("@/server/reports/tasks");
   const db = (await getDb()) as unknown as import("@/server/sync/store").Db;
   const { offices, report } = getConfig();
+  const { parseStage4Settings } = await import("@/lib/stage4Settings");
   return {
     db,
     tasks: createTaskQueue(db),
     offices: offices.offices,
     sync: parseSyncSettings(process.env).settings,
     report: parseReportSettings(process.env).settings,
+    s4: parseStage4Settings(process.env).settings,
     tz: report.timezone,
     workerId,
     log: (m: string) => console.log(m),
   };
+});
+
+export const getOpsDeps = createServerOnlyFn(async () => {
+  const base = await getReportDeps();
+  const { createTaskQueue, OPS_KINDS } = await import("@/server/reports/tasks");
+  const { mailerFromEnv } = await import("@/server/stage4/mail");
+  return {
+    ...base,
+    s4: base.s4,
+    ops: createTaskQueue(base.db, OPS_KINDS),
+    mailer: mailerFromEnv(process.env),
+  };
+});
+
+/** Stage 4 operations lane (cutoffs, deliveries, freezes, data checks); checks every minute. */
+export const opsTick = createServerOnlyFn(async (reason: string) => {
+  if (state.opsDraining) return { skipped: true };
+  state.opsDraining = true;
+  try {
+    const { getConfig } = await import("@/server/core");
+    const { report } = getConfig();
+    if (report.production && report.errors.length)
+      throw new Error("configuration invalid; report operations paused");
+    const deps = await getOpsDeps();
+    if (!deps.sync.enabled) return { skipped: true, disabled: true };
+    const { opsStep } = await import("@/server/stage4/ops");
+    const r = await opsStep(deps);
+    state.lastOpsAt = new Date().toISOString();
+    state.lastOpsError = null;
+    return { reason, ...r };
+  } catch (e) {
+    state.lastOpsError = (e as Error).message;
+    console.error(`[ops] tick failed: ${(e as Error).message}`);
+    return { error: (e as Error).message };
+  } finally {
+    state.opsDraining = false;
+  }
+});
+
+export const kickOps = createServerOnlyFn(() => {
+  setTimeout(() => void opsTick("manual"), 0);
 });
 
 /** Report upkeep lane (views, ledger, AR); independent of the sync lane. */
@@ -102,6 +148,7 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
 export const tick = createServerOnlyFn(async (reason: string) => {
   // The report lane runs on its own: a long sync never delays report upkeep.
   setTimeout(() => void reportTick(reason), 0);
+  setTimeout(() => void opsTick(reason), 0);
   if (state.draining) return { skipped: true };
   state.draining = true;
   try {
@@ -154,6 +201,8 @@ export const startBackground = createServerOnlyFn(async () => {
     setInterval(() => void tick("interval"), s.tickSec * 1000).unref?.();
     // Independent report interval (also fires while a sync tick is draining).
     setInterval(() => void reportTick("interval"), s.tickSec * 1000).unref?.();
+    // Stage 4 operations check every minute in practice time (independent lane).
+    setInterval(() => void opsTick("interval"), 60000).unref?.();
   }, s.bootDelaySec * 1000).unref?.();
 });
 

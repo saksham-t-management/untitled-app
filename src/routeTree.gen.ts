@@ -14,17 +14,32 @@ import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as IframeAuthRouteImport } from './routes/iframe-auth'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ProtectedIndexRouteImport } from './routes/_protected/index'
+import { Route as ProtectedPayrollRouteImport } from './routes/_protected/payroll'
 import { Route as ProtectedSettingsRouteImport } from './routes/_protected/settings'
 import { Route as ApiArAgingRouteImport } from './routes/api.ar-aging'
+import { Route as ApiDailySnapshotRouteImport } from './routes/api.daily-snapshot'
+import { Route as ApiDailySnapshotDotpdfRouteImport } from './routes/api.daily-snapshot[.]pdf'
+import { Route as ApiDataChecksRouteImport } from './routes/api.data-checks'
 import { Route as ApiLocationsRouteImport } from './routes/api.locations'
 import { Route as ApiMeRouteImport } from './routes/api.me'
 import { Route as ApiOverviewRouteImport } from './routes/api.overview'
+import { Route as ApiPlaybooksRouteImport } from './routes/api.playbooks'
 import { Route as ApiSnapshotRouteImport } from './routes/api.snapshot'
 import { Route as ApiSyncRouteImport } from './routes/api.sync'
 import { Route as ProtectedOfficeSlugRouteImport } from './routes/_protected/office.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
+import { Route as ApiDailySnapshotSettingsRouteImport } from './routes/api.daily-snapshot.settings'
+import { Route as ApiDataChecksRunRouteImport } from './routes/api.data-checks.run'
+import { Route as ApiPayrollFreezeRouteImport } from './routes/api.payroll.freeze'
+import { Route as ApiPayrollPeriodsRouteImport } from './routes/api.payroll.periods'
+import { Route as ApiPayrollReportRouteImport } from './routes/api.payroll.report'
+import { Route as ApiPayrollReportDotcsvRouteImport } from './routes/api.payroll.report[.]csv'
+import { Route as ApiPayrollSettingsRouteImport } from './routes/api.payroll.settings'
+import { Route as ApiPlaybooksIdRouteImport } from './routes/api.playbooks.$id'
+import { Route as ApiPlaybooksMetricsRouteImport } from './routes/api.playbooks.metrics'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
+import { Route as ApiPlaybooksIdRunRouteImport } from './routes/api.playbooks.$id.run'
 
 const ProtectedRoute = ProtectedRouteImport.update({
   id: '/_protected',
@@ -50,6 +65,11 @@ const ProtectedIndexRoute = ProtectedIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ProtectedRoute,
 } as any)
+const ProtectedPayrollRoute = ProtectedPayrollRouteImport.update({
+  id: '/payroll',
+  path: '/payroll',
+  getParentRoute: () => ProtectedRoute,
+} as any)
 const ProtectedSettingsRoute = ProtectedSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -58,6 +78,21 @@ const ProtectedSettingsRoute = ProtectedSettingsRouteImport.update({
 const ApiArAgingRoute = ApiArAgingRouteImport.update({
   id: '/api/ar-aging',
   path: '/api/ar-aging',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDailySnapshotRoute = ApiDailySnapshotRouteImport.update({
+  id: '/api/daily-snapshot',
+  path: '/api/daily-snapshot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDailySnapshotDotpdfRoute = ApiDailySnapshotDotpdfRouteImport.update({
+  id: '/api/daily-snapshot.pdf',
+  path: '/api/daily-snapshot.pdf',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDataChecksRoute = ApiDataChecksRouteImport.update({
+  id: '/api/data-checks',
+  path: '/api/data-checks',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLocationsRoute = ApiLocationsRouteImport.update({
@@ -73,6 +108,11 @@ const ApiMeRoute = ApiMeRouteImport.update({
 const ApiOverviewRoute = ApiOverviewRouteImport.update({
   id: '/api/overview',
   path: '/api/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPlaybooksRoute = ApiPlaybooksRouteImport.update({
+  id: '/api/playbooks',
+  path: '/api/playbooks',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSnapshotRoute = ApiSnapshotRouteImport.update({
@@ -100,10 +140,61 @@ const ApiCronTickRoute = ApiCronTickRouteImport.update({
   path: '/api/cron/tick',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDailySnapshotSettingsRoute =
+  ApiDailySnapshotSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => ApiDailySnapshotRoute,
+  } as any)
+const ApiDataChecksRunRoute = ApiDataChecksRunRouteImport.update({
+  id: '/run',
+  path: '/run',
+  getParentRoute: () => ApiDataChecksRoute,
+} as any)
+const ApiPayrollFreezeRoute = ApiPayrollFreezeRouteImport.update({
+  id: '/api/payroll/freeze',
+  path: '/api/payroll/freeze',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPayrollPeriodsRoute = ApiPayrollPeriodsRouteImport.update({
+  id: '/api/payroll/periods',
+  path: '/api/payroll/periods',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPayrollReportRoute = ApiPayrollReportRouteImport.update({
+  id: '/api/payroll/report',
+  path: '/api/payroll/report',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPayrollReportDotcsvRoute = ApiPayrollReportDotcsvRouteImport.update({
+  id: '/api/payroll/report.csv',
+  path: '/api/payroll/report.csv',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPayrollSettingsRoute = ApiPayrollSettingsRouteImport.update({
+  id: '/api/payroll/settings',
+  path: '/api/payroll/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPlaybooksIdRoute = ApiPlaybooksIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiPlaybooksRoute,
+} as any)
+const ApiPlaybooksMetricsRoute = ApiPlaybooksMetricsRouteImport.update({
+  id: '/metrics',
+  path: '/metrics',
+  getParentRoute: () => ApiPlaybooksRoute,
+} as any)
 const ApiTrpcSplatRoute = ApiTrpcSplatRouteImport.update({
   id: '/api/trpc/$',
   path: '/api/trpc/$',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPlaybooksIdRunRoute = ApiPlaybooksIdRunRouteImport.update({
+  id: '/run',
+  path: '/run',
+  getParentRoute: () => ApiPlaybooksIdRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -111,34 +202,64 @@ export interface FileRoutesByFullPath {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
+  '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
+  '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
+  '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
+  '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
+  '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
+  '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
+  '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
+  '/api/payroll/report': typeof ApiPayrollReportRoute
+  '/api/payroll/report.csv': typeof ApiPayrollReportDotcsvRoute
+  '/api/payroll/settings': typeof ApiPayrollSettingsRoute
+  '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
+  '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesByTo {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
+  '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
+  '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
+  '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
+  '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
   '/': typeof ProtectedIndexRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
+  '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
+  '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
+  '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
+  '/api/payroll/report': typeof ApiPayrollReportRoute
+  '/api/payroll/report.csv': typeof ApiPayrollReportDotcsvRoute
+  '/api/payroll/settings': typeof ApiPayrollSettingsRoute
+  '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
+  '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -146,18 +267,33 @@ export interface FileRoutesById {
   '/healthz': typeof HealthzRoute
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
+  '/_protected/payroll': typeof ProtectedPayrollRoute
   '/_protected/settings': typeof ProtectedSettingsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
+  '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
+  '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
+  '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
+  '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
   '/_protected/': typeof ProtectedIndexRoute
   '/_protected/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
+  '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
+  '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
+  '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
+  '/api/payroll/report': typeof ApiPayrollReportRoute
+  '/api/payroll/report.csv': typeof ApiPayrollReportDotcsvRoute
+  '/api/payroll/settings': typeof ApiPayrollSettingsRoute
+  '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
+  '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -166,52 +302,97 @@ export interface FileRouteTypes {
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/payroll'
     | '/settings'
     | '/api/ar-aging'
+    | '/api/daily-snapshot'
+    | '/api/daily-snapshot.pdf'
+    | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
+    | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
     | '/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
+    | '/api/daily-snapshot/settings'
+    | '/api/data-checks/run'
+    | '/api/payroll/freeze'
+    | '/api/payroll/periods'
+    | '/api/payroll/report'
+    | '/api/payroll/report.csv'
+    | '/api/payroll/settings'
+    | '/api/playbooks/$id'
+    | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/api/playbooks/$id/run'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/payroll'
     | '/settings'
     | '/api/ar-aging'
+    | '/api/daily-snapshot'
+    | '/api/daily-snapshot.pdf'
+    | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
+    | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
     | '/'
     | '/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
+    | '/api/daily-snapshot/settings'
+    | '/api/data-checks/run'
+    | '/api/payroll/freeze'
+    | '/api/payroll/periods'
+    | '/api/payroll/report'
+    | '/api/payroll/report.csv'
+    | '/api/payroll/settings'
+    | '/api/playbooks/$id'
+    | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/api/playbooks/$id/run'
   id:
     | '__root__'
     | '/_protected'
     | '/healthz'
     | '/iframe-auth'
     | '/sign-in'
+    | '/_protected/payroll'
     | '/_protected/settings'
     | '/api/ar-aging'
+    | '/api/daily-snapshot'
+    | '/api/daily-snapshot.pdf'
+    | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
+    | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
     | '/_protected/'
     | '/_protected/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
+    | '/api/daily-snapshot/settings'
+    | '/api/data-checks/run'
+    | '/api/payroll/freeze'
+    | '/api/payroll/periods'
+    | '/api/payroll/report'
+    | '/api/payroll/report.csv'
+    | '/api/payroll/settings'
+    | '/api/playbooks/$id'
+    | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/api/playbooks/$id/run'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -220,13 +401,22 @@ export interface RootRouteChildren {
   IframeAuthRoute: typeof IframeAuthRoute
   SignInRoute: typeof SignInRoute
   ApiArAgingRoute: typeof ApiArAgingRoute
+  ApiDailySnapshotRoute: typeof ApiDailySnapshotRouteWithChildren
+  ApiDailySnapshotDotpdfRoute: typeof ApiDailySnapshotDotpdfRoute
+  ApiDataChecksRoute: typeof ApiDataChecksRouteWithChildren
   ApiLocationsRoute: typeof ApiLocationsRoute
   ApiMeRoute: typeof ApiMeRoute
   ApiOverviewRoute: typeof ApiOverviewRoute
+  ApiPlaybooksRoute: typeof ApiPlaybooksRouteWithChildren
   ApiSnapshotRoute: typeof ApiSnapshotRoute
   ApiSyncRoute: typeof ApiSyncRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronTickRoute: typeof ApiCronTickRoute
+  ApiPayrollFreezeRoute: typeof ApiPayrollFreezeRoute
+  ApiPayrollPeriodsRoute: typeof ApiPayrollPeriodsRoute
+  ApiPayrollReportRoute: typeof ApiPayrollReportRoute
+  ApiPayrollReportDotcsvRoute: typeof ApiPayrollReportDotcsvRoute
+  ApiPayrollSettingsRoute: typeof ApiPayrollSettingsRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
 }
 
@@ -267,6 +457,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedIndexRouteImport
       parentRoute: typeof ProtectedRoute
     }
+    '/_protected/payroll': {
+      id: '/_protected/payroll'
+      path: '/payroll'
+      fullPath: '/payroll'
+      preLoaderRoute: typeof ProtectedPayrollRouteImport
+      parentRoute: typeof ProtectedRoute
+    }
     '/_protected/settings': {
       id: '/_protected/settings'
       path: '/settings'
@@ -279,6 +476,27 @@ declare module '@tanstack/react-router' {
       path: '/api/ar-aging'
       fullPath: '/api/ar-aging'
       preLoaderRoute: typeof ApiArAgingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/daily-snapshot': {
+      id: '/api/daily-snapshot'
+      path: '/api/daily-snapshot'
+      fullPath: '/api/daily-snapshot'
+      preLoaderRoute: typeof ApiDailySnapshotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/daily-snapshot.pdf': {
+      id: '/api/daily-snapshot.pdf'
+      path: '/api/daily-snapshot.pdf'
+      fullPath: '/api/daily-snapshot.pdf'
+      preLoaderRoute: typeof ApiDailySnapshotDotpdfRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/data-checks': {
+      id: '/api/data-checks'
+      path: '/api/data-checks'
+      fullPath: '/api/data-checks'
+      preLoaderRoute: typeof ApiDataChecksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/locations': {
@@ -300,6 +518,13 @@ declare module '@tanstack/react-router' {
       path: '/api/overview'
       fullPath: '/api/overview'
       preLoaderRoute: typeof ApiOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/playbooks': {
+      id: '/api/playbooks'
+      path: '/api/playbooks'
+      fullPath: '/api/playbooks'
+      preLoaderRoute: typeof ApiPlaybooksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/snapshot': {
@@ -337,6 +562,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronTickRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/daily-snapshot/settings': {
+      id: '/api/daily-snapshot/settings'
+      path: '/settings'
+      fullPath: '/api/daily-snapshot/settings'
+      preLoaderRoute: typeof ApiDailySnapshotSettingsRouteImport
+      parentRoute: typeof ApiDailySnapshotRoute
+    }
+    '/api/data-checks/run': {
+      id: '/api/data-checks/run'
+      path: '/run'
+      fullPath: '/api/data-checks/run'
+      preLoaderRoute: typeof ApiDataChecksRunRouteImport
+      parentRoute: typeof ApiDataChecksRoute
+    }
+    '/api/payroll/freeze': {
+      id: '/api/payroll/freeze'
+      path: '/api/payroll/freeze'
+      fullPath: '/api/payroll/freeze'
+      preLoaderRoute: typeof ApiPayrollFreezeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/payroll/periods': {
+      id: '/api/payroll/periods'
+      path: '/api/payroll/periods'
+      fullPath: '/api/payroll/periods'
+      preLoaderRoute: typeof ApiPayrollPeriodsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/payroll/report': {
+      id: '/api/payroll/report'
+      path: '/api/payroll/report'
+      fullPath: '/api/payroll/report'
+      preLoaderRoute: typeof ApiPayrollReportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/payroll/report.csv': {
+      id: '/api/payroll/report.csv'
+      path: '/api/payroll/report.csv'
+      fullPath: '/api/payroll/report.csv'
+      preLoaderRoute: typeof ApiPayrollReportDotcsvRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/payroll/settings': {
+      id: '/api/payroll/settings'
+      path: '/api/payroll/settings'
+      fullPath: '/api/payroll/settings'
+      preLoaderRoute: typeof ApiPayrollSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/playbooks/$id': {
+      id: '/api/playbooks/$id'
+      path: '/$id'
+      fullPath: '/api/playbooks/$id'
+      preLoaderRoute: typeof ApiPlaybooksIdRouteImport
+      parentRoute: typeof ApiPlaybooksRoute
+    }
+    '/api/playbooks/metrics': {
+      id: '/api/playbooks/metrics'
+      path: '/metrics'
+      fullPath: '/api/playbooks/metrics'
+      preLoaderRoute: typeof ApiPlaybooksMetricsRouteImport
+      parentRoute: typeof ApiPlaybooksRoute
+    }
     '/api/trpc/$': {
       id: '/api/trpc/$'
       path: '/api/trpc/$'
@@ -344,16 +632,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTrpcSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/playbooks/$id/run': {
+      id: '/api/playbooks/$id/run'
+      path: '/run'
+      fullPath: '/api/playbooks/$id/run'
+      preLoaderRoute: typeof ApiPlaybooksIdRunRouteImport
+      parentRoute: typeof ApiPlaybooksIdRoute
+    }
   }
 }
 
 interface ProtectedRouteChildren {
+  ProtectedPayrollRoute: typeof ProtectedPayrollRoute
   ProtectedSettingsRoute: typeof ProtectedSettingsRoute
   ProtectedIndexRoute: typeof ProtectedIndexRoute
   ProtectedOfficeSlugRoute: typeof ProtectedOfficeSlugRoute
 }
 
 const ProtectedRouteChildren: ProtectedRouteChildren = {
+  ProtectedPayrollRoute: ProtectedPayrollRoute,
   ProtectedSettingsRoute: ProtectedSettingsRoute,
   ProtectedIndexRoute: ProtectedIndexRoute,
   ProtectedOfficeSlugRoute: ProtectedOfficeSlugRoute,
@@ -363,19 +660,77 @@ const ProtectedRouteWithChildren = ProtectedRoute._addFileChildren(
   ProtectedRouteChildren,
 )
 
+interface ApiDailySnapshotRouteChildren {
+  ApiDailySnapshotSettingsRoute: typeof ApiDailySnapshotSettingsRoute
+}
+
+const ApiDailySnapshotRouteChildren: ApiDailySnapshotRouteChildren = {
+  ApiDailySnapshotSettingsRoute: ApiDailySnapshotSettingsRoute,
+}
+
+const ApiDailySnapshotRouteWithChildren =
+  ApiDailySnapshotRoute._addFileChildren(ApiDailySnapshotRouteChildren)
+
+interface ApiDataChecksRouteChildren {
+  ApiDataChecksRunRoute: typeof ApiDataChecksRunRoute
+}
+
+const ApiDataChecksRouteChildren: ApiDataChecksRouteChildren = {
+  ApiDataChecksRunRoute: ApiDataChecksRunRoute,
+}
+
+const ApiDataChecksRouteWithChildren = ApiDataChecksRoute._addFileChildren(
+  ApiDataChecksRouteChildren,
+)
+
+interface ApiPlaybooksIdRouteChildren {
+  ApiPlaybooksIdRunRoute: typeof ApiPlaybooksIdRunRoute
+}
+
+const ApiPlaybooksIdRouteChildren: ApiPlaybooksIdRouteChildren = {
+  ApiPlaybooksIdRunRoute: ApiPlaybooksIdRunRoute,
+}
+
+const ApiPlaybooksIdRouteWithChildren = ApiPlaybooksIdRoute._addFileChildren(
+  ApiPlaybooksIdRouteChildren,
+)
+
+interface ApiPlaybooksRouteChildren {
+  ApiPlaybooksIdRoute: typeof ApiPlaybooksIdRouteWithChildren
+  ApiPlaybooksMetricsRoute: typeof ApiPlaybooksMetricsRoute
+}
+
+const ApiPlaybooksRouteChildren: ApiPlaybooksRouteChildren = {
+  ApiPlaybooksIdRoute: ApiPlaybooksIdRouteWithChildren,
+  ApiPlaybooksMetricsRoute: ApiPlaybooksMetricsRoute,
+}
+
+const ApiPlaybooksRouteWithChildren = ApiPlaybooksRoute._addFileChildren(
+  ApiPlaybooksRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   ProtectedRoute: ProtectedRouteWithChildren,
   HealthzRoute: HealthzRoute,
   IframeAuthRoute: IframeAuthRoute,
   SignInRoute: SignInRoute,
   ApiArAgingRoute: ApiArAgingRoute,
+  ApiDailySnapshotRoute: ApiDailySnapshotRouteWithChildren,
+  ApiDailySnapshotDotpdfRoute: ApiDailySnapshotDotpdfRoute,
+  ApiDataChecksRoute: ApiDataChecksRouteWithChildren,
   ApiLocationsRoute: ApiLocationsRoute,
   ApiMeRoute: ApiMeRoute,
   ApiOverviewRoute: ApiOverviewRoute,
+  ApiPlaybooksRoute: ApiPlaybooksRouteWithChildren,
   ApiSnapshotRoute: ApiSnapshotRoute,
   ApiSyncRoute: ApiSyncRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronTickRoute: ApiCronTickRoute,
+  ApiPayrollFreezeRoute: ApiPayrollFreezeRoute,
+  ApiPayrollPeriodsRoute: ApiPayrollPeriodsRoute,
+  ApiPayrollReportRoute: ApiPayrollReportRoute,
+  ApiPayrollReportDotcsvRoute: ApiPayrollReportDotcsvRoute,
+  ApiPayrollSettingsRoute: ApiPayrollSettingsRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
 }
 export const routeTree = rootRouteImport

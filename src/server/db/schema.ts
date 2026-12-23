@@ -245,9 +245,33 @@ export const reportArtifacts = pgTable(
       .notNull()
       .defaultNow(),
     createdBy: text("created_by"),
+    /** Stable identity of the reporting period (e.g. 2026-12-23, month:2026-11). */
+    periodKey: text("period_key"),
+    /** Responsible background job / playbook, when not a person. */
+    jobRef: text("job_ref"),
+    cutoffAt: timestamp("cutoff_at", { withTimezone: true }),
+    capturedAt: timestamp("captured_at", { withTimezone: true }),
+    sourceTimes: jsonb("source_times")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    officeCoverage: jsonb("office_coverage")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    financialSource: text("financial_source"),
+    completeness: jsonb("completeness")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    complete: boolean("complete").notNull().default(false),
+    late: boolean("late").notNull().default(false),
   },
   (t) => [
     index("report_artifacts_kind_idx").on(t.kind, t.office, t.periodFrom),
+    uniqueIndex("report_artifacts_frozen_uq")
+      .on(t.kind, t.format, t.periodKey)
+      .where(sql`frozen`),
   ],
 );
 
@@ -351,4 +375,149 @@ export const odArTrend = pgTable(
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.office, t.month] })],
+);
+
+/** First-completed-appointment new-patient counts (read-only aggregate), per office/day. */
+export const odNewPatientDays = pgTable(
+  "od_np_days",
+  {
+    office: text("office").notNull(),
+    month: text("month").notNull(),
+    day: text("day").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.day] })],
+);
+
+/** Shared refresh status for per-office monthly caches (new patients, prior year, scheduled). */
+export const odMonthCache = pgTable(
+  "od_month_cache",
+  {
+    office: text("office").notNull(),
+    kind: text("kind").$type<"np" | "prior" | "sched">().notNull(),
+    month: text("month").notNull(),
+    status: text("status").$type<"ok" | "failed" | "truncated">().notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }),
+    attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
+    error: text("error"),
+    data: jsonb("data"),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.kind, t.month] })],
+);
+
+/** One cutoff (and at most one saved sheet) per reporting date. */
+export const snapshotCutoffs = pgTable("snapshot_cutoffs", {
+  reportDate: text("report_date").primaryKey(),
+  cutoffAt: timestamp("cutoff_at", { withTimezone: true }).notNull(),
+  prepStartAt: timestamp("prep_start_at", { withTimezone: true }).notNull(),
+  state: text("state")
+    .$type<"pending" | "preparing" | "capturing" | "captured">()
+    .notNull()
+    .default("pending"),
+  prepRounds: integer("prep_rounds").notNull().default(0),
+  lastPrepAt: timestamp("last_prep_at", { withTimezone: true }),
+  captureStartedAt: timestamp("capture_started_at", { withTimezone: true }),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  artifactId: integer("artifact_id").references(() => reportArtifacts.id),
+  notes: jsonb("notes").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const playbooks = pgTable("playbooks", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  name: text("name").notNull(),
+  metric: text("metric").notNull(),
+  cadence: text("cadence").$type<"daily" | "weekly" | "monthly">().notNull(),
+  sendTime: text("send_time").notNull(),
+  weekday: integer("weekday"),
+  monthDay: integer("month_day"),
+  figuresAsOf: text("figures_as_of"),
+  offices: jsonb("offices").$type<string[]>().notNull().default([]),
+  options: jsonb("options")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  creatorEmail: text("creator_email").notNull(),
+  recipients: jsonb("recipients").$type<string[]>().notNull().default([]),
+  enabled: boolean("enabled").notNull().default(true),
+  nextDueAt: timestamp("next_due_at", { withTimezone: true }),
+  prepState: text("prep_state"),
+  cutoffAt: timestamp("cutoff_at", { withTimezone: true }),
+  sendingState: text("sending_state"),
+  attempts: integer("attempts").notNull().default(0),
+  lastResult: jsonb("last_result"),
+  lastError: text("last_error"),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+  lastPeriodKey: text("last_period_key"),
+  lastArtifactId: integer("last_artifact_id"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/** One row per playbook and period: the duplicate-send guard. */
+export const playbookSends = pgTable(
+  "playbook_sends",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    playbookId: integer("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    periodKey: text("period_key").notNull(),
+    status: text("status")
+      .$type<"sending" | "sent" | "failed" | "skipped">()
+      .notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    manual: boolean("manual").notNull().default(false),
+    artifactId: integer("artifact_id"),
+    recipients: jsonb("recipients").$type<string[]>().notNull().default([]),
+    subject: text("subject"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    error: text("error"),
+  },
+  (t) => [unique("playbook_sends_period_uq").on(t.playbookId, t.periodKey)],
+);
+
+/** Report reconciliation / copy check runs; one running run per kind. */
+export const dataCheckRuns = pgTable(
+  "data_check_runs",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    kind: text("kind").$type<"report" | "copy">().notNull(),
+    status: text("status")
+      .$type<"running" | "ok" | "findings" | "failed">()
+      .notNull(),
+    trigger: text("trigger").notNull(),
+    periodKey: text("period_key"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    offices: jsonb("offices")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    findings: jsonb("findings").$type<unknown[]>().notNull().default([]),
+    summary: jsonb("summary")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    error: text("error"),
+  },
+  (t) => [
+    uniqueIndex("data_check_runs_running_uq")
+      .on(t.kind)
+      .where(sql`status = 'running'`),
+    index("data_check_runs_kind_idx").on(t.kind, t.startedAt),
+  ],
 );

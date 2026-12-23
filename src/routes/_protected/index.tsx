@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/table";
 import type { OfficeSyncStatus } from "@/lib/syncTypes";
 import { getOverviewReport } from "@/services/appService";
+import { DailySnapshotCard, DataChecksPanel } from "@/components/tm/stage4";
 import {
   fmtTime,
   Panel,
@@ -80,7 +81,15 @@ function HomePage() {
         </Panel>
       )}
       {offices.length > 0 && (
-        <GroupOverview search={search} statuses={sync.data?.offices ?? []} />
+        <>
+          <DailySnapshotCard
+            configured={offices
+              .filter((o) => o.status === "configured")
+              .map((o) => o.slug)}
+          />
+          <DataChecksPanel />
+          <GroupOverview search={search} statuses={sync.data?.offices ?? []} />
+        </>
       )}
     </TmShell>
   );

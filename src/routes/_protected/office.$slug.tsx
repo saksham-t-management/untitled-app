@@ -1,3 +1,4 @@
+import { DataChecksPanel } from "@/components/tm/stage4";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -225,6 +226,9 @@ function OfficePage() {
                 </ul>
               )}
             </Panel>
+          </div>
+          <div className="mt-3">
+            <DataChecksPanel office={slug} />
           </div>
 
           <Panel title="Stored snapshot" className="mt-3">

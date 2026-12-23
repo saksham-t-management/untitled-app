@@ -7,33 +7,62 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/server/sync/store";
 
-export type TaskKind = "views" | "ledger" | "ar";
-export const TASK_KINDS: TaskKind[] = ["views", "ledger", "ar"];
+export type TaskKind =
+  | "views"
+  | "ledger"
+  | "ar"
+  | "np"
+  | "prior"
+  | "sched"
+  | "capture"
+  | "playbook"
+  | "freeze"
+  | "check";
+/** Report upkeep lane (per office). */
+export const TASK_KINDS: TaskKind[] = [
+  "views",
+  "ledger",
+  "ar",
+  "np",
+  "prior",
+  "sched",
+];
+/** Stage 4 operations lane (cutoff capture, deliveries, freezes, data checks). */
+export const OPS_KINDS: TaskKind[] = ["capture", "playbook", "freeze", "check"];
 
 export type TaskRow = {
   id: number;
   kind: TaskKind;
   office: string;
   status: string;
-  payload: { force?: boolean; reason?: string };
+  payload: { force?: boolean; reason?: string; months?: string[] } & Record<
+    string,
+    unknown
+  >;
   attempts: number;
 };
 
 const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 
-export function createTaskQueue(db: Db) {
+export function createTaskQueue(db: Db, kinds: TaskKind[] = TASK_KINDS) {
+  const kindList = sql.join(
+    kinds.map((k) => sql`${k}`),
+    sql`, `,
+  );
   return {
     async enqueue(
       kind: TaskKind,
       office: string,
       payload: TaskRow["payload"] = {},
       priority = 50,
+      opts: { runAfter?: Date; maxAttempts?: number } = {},
     ) {
+      const runAfter = (opts.runAfter ?? new Date(0)).toISOString();
       const r = await db.execute(sql`
         INSERT INTO jobs (kind, office, dedupe_key, status, payload, priority, max_attempts, run_after)
         VALUES (${kind}, ${office}, ${`${kind}:${office}`}, 'queued', ${JSON.stringify(payload)}::jsonb,
-          ${priority}, 3, now())
+          ${priority}, ${opts.maxAttempts ?? 3}, GREATEST(now(), ${runAfter}::timestamptz))
         ON CONFLICT (dedupe_key) WHERE status IN ('queued', 'running') DO UPDATE SET
           priority = LEAST(jobs.priority, EXCLUDED.priority),
           run_after = CASE WHEN jobs.status = 'queued' THEN LEAST(jobs.run_after, now()) ELSE jobs.run_after END,
@@ -46,7 +75,7 @@ export function createTaskQueue(db: Db) {
       const r = await db.execute(sql`
         WITH cand AS (
           SELECT id FROM jobs
-          WHERE kind IN ('views', 'ledger', 'ar') AND attempts < max_attempts AND (
+          WHERE kind IN (${kindList}) AND attempts < max_attempts AND (
             (status = 'queued' AND run_after <= now()) OR (status = 'running' AND lease_until <= now()))
           ORDER BY priority, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE jobs SET status = 'running', worker_id = ${workerId}, attempts = attempts + 1,
@@ -80,18 +109,32 @@ export function createTaskQueue(db: Db) {
         WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'`);
     },
 
+    /** Requeue for later without consuming an attempt (e.g. cutoff retry window). */
+    async defer(
+      id: number,
+      workerId: string,
+      runAfterSec: number,
+      result: unknown,
+    ) {
+      await db.execute(sql`
+        UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), lease_until = NULL,
+          run_after = now() + make_interval(secs => ${runAfterSec}),
+          result = ${JSON.stringify(result ?? null)}::jsonb
+        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'`);
+    },
+
     async recover() {
       await db.execute(sql`
         UPDATE jobs SET status = 'failed', finished_at = now(),
           error = coalesce(error, '') || ' abandoned: lease expired after final attempt'
-        WHERE kind IN ('views', 'ledger', 'ar') AND status = 'running'
+        WHERE kind IN (${kindList}) AND status = 'running'
           AND lease_until <= now() AND attempts >= max_attempts`);
     },
 
     async active(office?: string) {
       const r = await db.execute(sql`
         SELECT id, kind, office, status, payload, attempts FROM jobs
-        WHERE kind IN ('views', 'ledger', 'ar') AND status IN ('queued', 'running')
+        WHERE kind IN (${kindList}) AND status IN ('queued', 'running')
           AND (${office ?? null}::text IS NULL OR office = ${office ?? null})`);
       return rowsOf<TaskRow>(r);
     },

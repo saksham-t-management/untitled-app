@@ -1,3 +1,4 @@
+import { parseStage4Settings } from "@/lib/stage4Settings";
 import { type EnvMap, parseOffices } from "@/lib/offices";
 import { parseSyncSettings } from "@/lib/syncSettings";
 
@@ -87,6 +88,14 @@ export function validateConfig(env: EnvMap): ConfigReport {
     errors.push("SYNC_CRON_SECRET is a placeholder value.");
   if (env.SYNC_CRON_SECRET && env.SYNC_CRON_SECRET.trim().length < 24)
     errors.push("SYNC_CRON_SECRET must be at least 24 characters.");
+
+  const s4 = parseStage4Settings(env);
+  errors.push(...s4.errors);
+  warnings.push(...s4.warnings);
+  if (isPlaceholder(env.SMTP_PASSWORD))
+    errors.push("SMTP_PASSWORD is a placeholder value.");
+  if (!s4.settings.smtp.server)
+    warnings.push("SMTP_SERVER is not set: scheduled report emails are held.");
 
   if (production && !authEnabled)
     errors.push(

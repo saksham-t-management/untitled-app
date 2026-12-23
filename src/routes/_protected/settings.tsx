@@ -8,6 +8,12 @@ import {
   useAppState,
   validateRangeSearch,
 } from "@/components/tm/shell";
+import { DataChecksPanel } from "@/components/tm/stage4";
+import {
+  PayrollSettingsPanel,
+  PlaybooksPanel,
+  SnapshotSettingsPanel,
+} from "@/components/tm/stage4-settings";
 import { CONFIG_MANIFEST } from "@/lib/manifest";
 import { getConfigStatus } from "@/services/appService";
 
@@ -25,6 +31,10 @@ function SettingsPage() {
     queryFn: () => getConfigStatus(),
   });
   const cfg = app?.config;
+  const officeList = (app?.locations?.offices ?? []).map((o) => ({
+    slug: o.slug,
+    name: o.name,
+  }));
 
   return (
     <TmShell
@@ -59,6 +69,10 @@ function SettingsPage() {
           </ul>
         </Panel>
       )}
+      <PlaybooksPanel offices={officeList} />
+      <SnapshotSettingsPanel offices={officeList} />
+      <PayrollSettingsPanel />
+      <DataChecksPanel />
       <Panel title="Configuration manifest">
         {isLoading && <Skeleton className="h-40 w-full" />}
         <div className="overflow-x-auto">
