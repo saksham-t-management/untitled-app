@@ -13,7 +13,7 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
 endobj
 5 0 obj
-<< /Length 13287 >>
+<< /Length 12768 >>
 stream
 0 0.19 0.4 rg
 28 570 22 22 re f
@@ -22,214 +22,212 @@ BT 0 0.19 0.4 rg /F2 12 Tf 58 582 Td (T Management) Tj ET
 BT 0.32 0.32 0.31 rg /F1 7.5 Tf 58 571 Td (Your Dental Partner \227 practice dashboards) Tj ET
 BT 0 0.19 0.4 rg /F2 16 Tf 646.64 580 Td (Daily SnapShot) Tj ET
 BT 0.04 0.04 0.04 rg /F1 9.5 Tf 682.68 567 Td (Wed, Dec 23, 2026) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7 Tf 516.92 556 Td (Saved cutoff sheet \267 figures as of Dec 23, 6:00 PM \267 captured Dec 23, 6:04 PM) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7 Tf 585.41 556 Td (Computed from stored data \267 generated Dec 23, 6:00 PM) Tj ET
 1 0.96 0.84 rg
 0.85 0.6 0 RG 0.6 w
-28 517 736 25 re B
-BT 0.48 0.29 0 rg /F2 7.5 Tf 34 531 Td (DATA INCOMPLETE \227 FCFD: Financial figures use raw synced data, not the complete ledger. DAD: Cutoff refresh failed \(HTTP 503\); figures are the last available pulled data. \267 2 reference office\(s\) not) Tj ET
-BT 0.48 0.29 0 rg /F2 7.5 Tf 34 521.5 Td (configured) Tj ET
+28 526.5 736 15.5 re B
+BT 0.48 0.29 0 rg /F2 7.5 Tf 34 531 Td (DATA INCOMPLETE \227 DSS: Cutoff refresh failed; no financial figures stored.) Tj ET
 0 0.19 0.4 rg
-28 493 736 18 re f
-BT 1 1 1 rg /F2 7.5 Tf 32 498 Td (Office) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 72 498 Td (Office name) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 249.59 498 Td (MTD net prod.) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 314.49 498 Td (MTD collections) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 391 498 Td (MTD %) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 437.75 498 Td (MTD new pts) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 502.08 498 Td (Day net prod.) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 564.98 498 Td (Day collections) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 641.49 498 Td (Day %) Tj ET
-BT 1 1 1 rg /F2 7.5 Tf 704.99 498 Td (Projected prod.) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 480.5 Td (MSC) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 480.5 Td (Midtown Smile Center) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 480.5 Td ($180,000) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 480.5 Td ($147,600) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 480.5 Td (82.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 480.5 Td (40) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 480.5 Td ($9,000) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 480.5 Td ($8,100) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 480.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 480.5 Td ($225,000) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 477 m 764 477 l S
+28 502.5 736 18 re f
+BT 1 1 1 rg /F2 7.5 Tf 32 507.5 Td (Office) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 72 507.5 Td (Office name) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 249.59 507.5 Td (MTD net prod.) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 314.49 507.5 Td (MTD collections) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 391 507.5 Td (MTD %) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 437.75 507.5 Td (MTD new pts) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 502.08 507.5 Td (Day net prod.) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 564.98 507.5 Td (Day collections) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 641.49 507.5 Td (Day %) Tj ET
+BT 1 1 1 rg /F2 7.5 Tf 704.99 507.5 Td (Projected prod.) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 490 Td (MFD) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 490 Td (Morrow Family Dentistry) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 490 Td ($62,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 490 Td ($43,400) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 490 Td (70.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 490 Td (5) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 490 Td ($2,280) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 490 Td ($1,740) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 490 Td (76.3%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 490 Td ($72,800) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 486.5 m 764 486.5 l S
 0.96 0.96 0.95 rg
-28 461 736 16 re f
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 464.5 Td (BAD) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 464.5 Td (Buckhead Atlanta Dentistry) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 464.5 Td ($168,765) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 464.5 Td ($140,075) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 464.5 Td (83.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 464.5 Td (38) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 464.5 Td ($8,600) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 464.5 Td ($7,740) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 464.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 464.5 Td ($210,957) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 461 m 764 461 l S
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 448.5 Td (DVD) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 448.5 Td (Douglasville Dental Associates) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 448.5 Td ($157,531) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 448.5 Td ($132,326) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 448.5 Td (84.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 448.5 Td (36) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 448.5 Td ($8,200) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 448.5 Td ($7,380) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 448.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 448.5 Td ($196,914) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 445 m 764 445 l S
+28 470.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 474 Td (CDA) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 474 Td (Comprehensive Dentistry) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 474 Td ($58,500) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 474 Td ($54,990) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 474 Td (94.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 474 Td (4) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 474 Td ($2,190) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 474 Td ($1,670) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 474 Td (76.3%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 474 Td ($68,900) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 470.5 m 764 470.5 l S
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 458 Td (DAD) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 458 Td (Downtown Atlanta Dental) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 458 Td ($55,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 458 Td ($47,300) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 458 Td (86.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 458 Td (3) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 458 Td ($2,100) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 458 Td ($1,600) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 458 Td (76.2%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 458 Td ($65,000) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 454.5 m 764 454.5 l S
 0.96 0.96 0.95 rg
-28 429 736 16 re f
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 432.5 Td (FCFD *) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 432.5 Td (Flat Creek Family Dentistry) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 432.5 Td ($146,296) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 432.5 Td ($124,352) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 432.5 Td (85.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 432.5 Td (34) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 432.5 Td ($7,800) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 432.5 Td ($7,020) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 432.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 432.5 Td ($182,870) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 429 m 764 429 l S
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 416.5 Td (LDA) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 416.5 Td (Lawrenceville Dental Associates) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 416.5 Td ($135,062) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 416.5 Td ($116,153) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 416.5 Td (86.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 416.5 Td (32) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 416.5 Td ($7,400) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 416.5 Td ($6,660) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 416.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 416.5 Td ($168,827) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 413 m 764 413 l S
+28 438.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 442 Td (LPDA) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 442 Td (Life Point Dental Athens) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 442 Td ($51,500) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 442 Td ($40,170) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 442 Td (78.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 442 Td (7) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 442 Td ($2,010) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 442 Td ($1,530) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 442 Td (76.1%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 442 Td ($61,100) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 438.5 m 764 438.5 l S
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 426 Td (LPDJ) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 426 Td (Life Point Dental Jefferson) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 426 Td ($48,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 426 Td ($33,600) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 426 Td (70.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 426 Td (6) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 426 Td ($1,920) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 426 Td ($1,460) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 426 Td (76.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 426 Td ($57,200) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 422.5 m 764 422.5 l S
 0.96 0.96 0.95 rg
-28 397 736 16 re f
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 400.5 Td (DSS) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 400.5 Td (Dentistry at Sandy Springs) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 400.5 Td ($123,827) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 338.64 400.5 Td ($107,730) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 400.5 Td (87.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 400.5 Td (30) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 400.5 Td ($7,000) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 400.5 Td ($6,300) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 400.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 400.5 Td ($154,784) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 397 m 764 397 l S
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 384.5 Td (PTS) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 384.5 Td (Peachtree Smiles) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 384.5 Td ($112,593) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 384.5 Td ($99,082) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 384.5 Td (88.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 384.5 Td (28) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 384.5 Td ($6,600) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 384.5 Td ($5,940) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 384.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 384.5 Td ($140,741) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 381 m 764 381 l S
+28 406.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 410 Td (ADA) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 410 Td (Alpharetta Dental Associates) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 410 Td ($44,500) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 410 Td ($41,830) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 410 Td (94.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 410 Td (5) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 410 Td ($1,830) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 410 Td ($1,390) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 410 Td (76.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 410 Td ($53,300) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 406.5 m 764 406.5 l S
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 394 Td (PTS) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 394 Td (Peachtree Smiles) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 394 Td ($41,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 394 Td ($35,260) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 394 Td (86.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 394 Td (4) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 394 Td ($1,740) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 394 Td ($1,320) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 394 Td (75.9%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 394 Td ($49,400) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 390.5 m 764 390.5 l S
 0.96 0.96 0.95 rg
-28 365 736 16 re f
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 368.5 Td (ADA) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 368.5 Td (Alpharetta Dental Associates) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 266.64 368.5 Td ($101,358) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 368.5 Td ($90,209) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 368.5 Td (89.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 368.5 Td (26) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 368.5 Td ($6,200) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 368.5 Td ($5,580) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 368.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 368.5 Td ($126,698) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 365 m 764 365 l S
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 352.5 Td (LPDJ) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 352.5 Td (Life Point Dental Jefferson) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 352.5 Td ($90,124) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 352.5 Td ($81,111) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 352.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 352.5 Td (24) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 352.5 Td ($5,800) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 352.5 Td ($5,220) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 352.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 726.64 352.5 Td ($112,654) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 349 m 764 349 l S
+28 374.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 378 Td (LDA) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 378 Td (Lawrenceville Dental Associates) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 378 Td ($34,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 378 Td ($23,800) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 378 Td (70.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 378 Td (7) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 378 Td ($1,560) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 378 Td ($1,180) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 378 Td (75.6%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 378 Td ($41,600) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 374.5 m 764 374.5 l S
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 362 Td (FCFD) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 362 Td (Flat Creek Family Dentistry) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 362 Td ($30,500) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 362 Td ($28,670) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 362 Td (94.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 362 Td (6) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 362 Td ($1,470) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 362 Td ($1,110) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 362 Td (75.5%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 362 Td ($37,700) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 358.5 m 764 358.5 l S
 0.96 0.96 0.95 rg
-28 333 736 16 re f
-BT 0.04 0.04 0.04 rg /F1 8 Tf 32 336.5 Td (LPDA) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 72 336.5 Td (Life Point Dental Athens) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 336.5 Td ($78,889) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 336.5 Td ($71,789) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 336.5 Td (91.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 475.1 336.5 Td (22) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 336.5 Td ($5,400) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 336.5 Td ($4,860) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 336.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 336.5 Td ($98,611) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 333 m 764 333 l S
-BT 0.32 0.32 0.31 rg /F1 8 Tf 32 320.5 Td (CDA) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 72 320.5 Td (Comprehensive Dentistry \227 Not configured) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 292 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 364 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 408 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 476 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 542 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 612 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 656 320.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 752 320.5 Td (\227) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 317 m 764 317 l S
+28 342.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 346 Td (DVD) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 346 Td (Douglasville Dental Associates) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 346 Td ($27,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 346 Td ($23,220) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 346 Td (86.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 346 Td (5) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 346 Td ($1,380) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 595.54 346 Td ($1,040) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 346 Td (75.4%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 346 Td ($33,800) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 342.5 m 764 342.5 l S
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 330 Td (BAD) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 330 Td (Buckhead Atlanta Dentistry) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 330 Td ($23,500) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 330 Td ($18,330) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 330 Td (78.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 330 Td (4) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 330 Td ($1,290) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 602.21 330 Td ($970) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 330 Td (75.2%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 330 Td ($29,900) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 326.5 m 764 326.5 l S
 0.96 0.96 0.95 rg
-28 301 736 16 re f
-BT 0.32 0.32 0.31 rg /F1 8 Tf 32 304.5 Td (DAD) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 72 304.5 Td (Downtown Atlanta Dental \227 Unavailable) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 292 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 364 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 408 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 476 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 542 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 612 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 656 304.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 752 304.5 Td (\227) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 301 m 764 301 l S
-BT 0.32 0.32 0.31 rg /F1 8 Tf 32 288.5 Td (MFD) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 72 288.5 Td (Morrow Family Dentistry \227 Not configured) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 292 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 364 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 408 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 476 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 542 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 612 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 656 288.5 Td (\227) Tj ET
-BT 0.32 0.32 0.31 rg /F1 8 Tf 752 288.5 Td (\227) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 285 m 764 285 l S
+28 310.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F1 8 Tf 32 314 Td (MSC) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 72 314 Td (Midtown Smile Center) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 271.09 314 Td ($20,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 343.09 314 Td ($14,000) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 393.32 314 Td (70.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 479.55 314 Td (3) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 525.54 314 Td ($1,200) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 602.21 314 Td ($900) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 641.32 314 Td (75.0%) Tj ET
+BT 0.04 0.04 0.04 rg /F1 8 Tf 731.09 314 Td ($26,000) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 310.5 m 764 310.5 l S
+BT 0.32 0.32 0.31 rg /F1 8 Tf 32 298 Td (DSS) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 72 298 Td (Dentistry at Sandy Springs \227 Unavailable) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 292 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 364 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 408 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 476 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 542 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 612 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 656 298 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 8 Tf 752 298 Td (\227) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 294.5 m 764 294.5 l S
 0.91 0.93 0.96 rg
-28 269 736 16 re f
-BT 0.04 0.04 0.04 rg /F2 8 Tf 32 272.5 Td (Total) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 72 272.5 Td (Group \(reporting offices only\)) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 259.97 272.5 Td ($1,294,445) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 331.97 272.5 Td ($1,110,426) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 393.32 272.5 Td (85.8%) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 470.66 272.5 Td (310) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 521.09 272.5 Td ($72,000) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 591.09 272.5 Td ($64,800) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 641.32 272.5 Td (90.0%) Tj ET
-BT 0.04 0.04 0.04 rg /F2 8 Tf 719.97 272.5 Td ($1,618,056) Tj ET
-0.88 0.88 0.85 RG 0.4 w 28 269 m 764 269 l S
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 259 Td (Working days) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 295.46 259 Td (17 elapsed of 22 \(2026-12\)) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 247 Td (Daily average \(MTD \367 elapsed days\)) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 234.58 247 Td ($76,144 prod \267 $65,319 coll \267 18.24 new pts) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 235 Td (Monthly projection \(avg \327 working days\)) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 219.99 235 Td ($1,675,164 prod \267 $1,437,022 coll \267 401 new pts) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 223 Td (Annualized \(monthly \327 12\)) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 262.5 223 Td ($20,101,966 prod \267 $17,244,266 coll) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 259 Td (Prior year 2025-12: MTD daily average) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 736.9 259 Td ($81,500) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 247 Td (Prior year 2025-12: full-month production) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 726.47 247 Td ($1,695,000) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 235 Td (Monthly projection vs prior-year month) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 707.73 235 Td (-$19,836 \(-1.2%\)) Tj ET
-BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 223 Td (Prior-year data missing for) Tj ET
-BT 0.04 0.04 0.04 rg /F2 7.5 Tf 746.08 223 Td (none) Tj ET
-BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 207 Td (Production = provider-report Tot Prod \(completed fees incl. units + adjustments - received write-offs\). Collections = patient splits + insurance checks by CheckDate. New patients = first completed appointment ever. Projected = completed month-to-date net) Tj ET
-BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 199 Td (production + treatment-planned work on appointments still Scheduled this month. \223\227\224 = unavailable \(never shown as zero\). * = partial data.) Tj ET
-BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 191 Td (FCFD: Financial figures use raw synced data, not the complete ledger.) Tj ET
-BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 183 Td (DAD: Cutoff refresh failed \(HTTP 503\); figures are the last available pulled data. Remedy: Cutoff refresh attempted 5 time\(s\)) Tj ET
+28 278.5 736 16 re f
+BT 0.04 0.04 0.04 rg /F2 8 Tf 32 282 Td (Total) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 72 282 Td (Group \(reporting offices only\)) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 266.64 282 Td ($495,500) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 338.64 282 Td ($404,570) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 393.32 282 Td (81.7%) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 475.1 282 Td (59) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 521.09 282 Td ($20,970) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 591.09 282 Td ($15,910) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 641.32 282 Td (75.9%) Tj ET
+BT 0.04 0.04 0.04 rg /F2 8 Tf 726.64 282 Td ($596,700) Tj ET
+0.88 0.88 0.85 RG 0.4 w 28 278.5 m 764 278.5 l S
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 268.5 Td (Working days) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 295.46 268.5 Td (17 elapsed of 23 \(2026-12\)) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 256.5 Td (Daily average \(MTD \367 elapsed days\)) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 238.75 256.5 Td ($29,147 prod \267 $23,798 coll \267 3.47 new pts) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 244.5 Td (Monthly projection \(avg \327 working days\)) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 236.67 244.5 Td ($670,382 prod \267 $547,360 coll \267 80 new pts) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 28 232.5 Td (Annualized \(monthly \327 12\)) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 270.84 232.5 Td ($8,044,589 prod \267 $6,568,314 coll) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 268.5 Td (Prior year 2025-12: MTD daily average) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 756.5 268.5 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 256.5 Td (Prior year 2025-12: full-month production) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 756.5 256.5 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 244.5 Td (Monthly projection vs prior-year month) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 756.5 244.5 Td (\227) Tj ET
+BT 0.32 0.32 0.31 rg /F1 7.5 Tf 404 232.5 Td (Prior-year data missing for) Tj ET
+BT 0.04 0.04 0.04 rg /F2 7.5 Tf 626.08 232.5 Td (MFD CDA DAD LPDA LPDJ ADA PTS \205) Tj ET
+BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 216.5 Td (Production = provider-report Tot Prod \(completed fees incl. units + adjustments - received write-offs\). Collections = patient splits + insurance checks by CheckDate. New patients = first completed appointment ever. Projected = completed net production for) Tj ET
+BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 208.5 Td (the whole month \(including later-dated entries\) + treatment-planned work on appointments still Scheduled this month. \223\227\224 = unavailable \(never shown as zero\). * = partial data.) Tj ET
+BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 200.5 Td (DSS: Cutoff refresh failed; no financial figures stored.) Tj ET
 0.88 0.88 0.85 RG 0.5 w 28 20 m 764 20 l S
-BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 10 Td (T Management \267 America/New_York \267 artifact #42) Tj ET
+BT 0.32 0.32 0.31 rg /F1 6.5 Tf 28 10 Td (T Management \267 America/New_York \267 not a saved sheet) Tj ET
 BT 0.32 0.32 0.31 rg /F1 6.5 Tf 730.75 10 Td (Page 1 of 1) Tj ET
 endstream
 endobj
@@ -247,10 +245,10 @@ xref
 0000000121 00000 n 
 0000000218 00000 n 
 0000000320 00000 n 
-0000013660 00000 n 
-0000013796 00000 n 
+0000013141 00000 n 
+0000013277 00000 n 
 trailer
 << /Size 8 /Root 1 0 R /Info 7 0 R >>
 startxref
-13877
+13358
 %%EOF

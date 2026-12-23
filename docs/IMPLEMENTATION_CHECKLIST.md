@@ -3,8 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 5D): 33 test files, 324 tests passing (310 from stages 1–5C, all retained, + 14 new Stage 5D tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for changed files; `tsc --noEmit` reports only the platform's visual-editor config.
+Test run (stage 5E, final): 35 test files, **331 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`; database tests need the longer timeout here because each statement round-trips to managed Postgres). Production build (`bun run build`) succeeds. `tsc --noEmit`: only 2 errors, both in the platform's visual-editor config `ve.vite.config.ts` (not app code). `bun run check` (Biome): 11 formatting errors, all in platform-scaffolded files (`src/components/rbac/Can.tsx`, `src/hooks/useCan.ts`, `useRbac.ts`, `useRbac.test.tsx`, `useRoles.ts`, `src/server/db/guard-rbac-schema.ts`, `seed-roles.ts`, `seed-roles.test.ts`, `src/server/rbac/check.ts`, `check.test.ts`, `vite.config.ts`). Evidence they are platform-owned: the same 11 errors appear with every app change stashed, and these files are kept identical to `/base` by scaffold-sync tests, so reformatting them would break those tests. Every app-authored file is Biome clean.
 
+Previous run (stage 5D): 33 files, 324 tests.
 Previous run (stage 5C): 32 files, 310 tests.
 Previous run (stage 5B): 31 files, 293 tests.
 Previous run (stage 5A): 29 files, 279 tests.
@@ -12,6 +13,111 @@ Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from 
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
+
+## Final functionality matrix (Stage 5E)
+
+Status words: **Implemented** (code present and wired) · **Controlled-tested** (automated tests against synthetic Postgres schemas, a simulated Open Dental, simulated Microsoft identity/Graph, a simulated streaming model and a 127.0.0.1 SMTP capture service) · **Browser-tested** · **Live-tested** · **Unavailable** · **Deferred**.
+Across all rows: **Browser-tested = pending** (Playwright reports Chromium missing in this sandbox; no screen was viewed) and **Live-tested = no** (no Open Dental keys, Microsoft app registration, Anthropic key or real mail server has been supplied). No real Open Dental, Microsoft, model or mail-server integration is claimed tested.
+
+| # | Feature | Code | Tests (actually run, all passing) | Implemented | Controlled-tested | Browser | Live | Limitations |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Office configuration; 13 reference offices | `src/lib/offices.ts`, `src/lib/config.ts` | `src/lib/__tests__/stage1.test.ts`, `samples.test.ts` (all 13 on the SnapShot) | Yes | Yes | Pending | No | Offices stay "awaiting keys" until OD keys are set |
+| 2 | Platform sign-in, ALLOWED_EMAIL_DOMAINS, production checks | `src/server/core.ts` (`resolveViewer`), `src/lib/config.ts`, `src/routes/__root.tsx` | `stage1.test.ts`, `root.test.tsx`, `guards*.test.ts`, `integration5e.test.ts` (every server route guarded or self-controlled) | Yes | Yes | Pending | No | Platform account management is AIS's, not the app's |
+| 3 | Thirty dental resources, office isolation, dedupe, immutable published snapshots | `src/lib/resources.ts`, `src/server/sync/store.ts`, DB `od_publish` | `src/server/sync/__tests__/sync.test.ts`, `reports.db.test.ts` | Yes | Yes | n/a | No | Resource field names follow the Open Dental API documentation; unverified against a live office |
+| 4 | Full/incremental sync, repair/completeness, jobs, restart recovery, external cron | `src/server/sync/engine.ts`, `runner.ts`, `queue.ts`, `runtime.ts`, `/api/cron/tick` | `sync.test.ts`, `client.test.ts`, `integration5e.test.ts` (cron and boot wiring of every lane) | Yes | Yes | n/a | No | In-process timers are verified by wiring tests, not by running a long-lived server |
+| 5 | Nine dashboard tabs; FEATURE_EXTENDED_TABS / API visibility | `src/lib/tabs.ts`, `src/components/tm/office-tabs.tsx`, `filterSections` | `reports.test.ts`, `stage1.test.ts` | Yes | Yes (logic) | Pending | No | — |
+| 6 | Original dashboard measures, date ranges, provider selection, charts, CSV (incl. Patients: assigned providers, email/wireless/home phone counts) | `src/lib/reports/*`, `src/components/tm/report-ui.tsx` | `reports.test.ts`, `reports.db.test.ts`, `stage5a.test.ts` | Yes | Yes | Pending | No | Charts not visually reviewed |
+| 7 | Ledger, payment reconciliation, AR aging | `src/server/reports/ledger.ts`, `ar.ts`, `src/lib/reports/finance.ts` | `reports.db.test.ts`, `stage4Fixes.test.ts` | Yes | Yes | Pending | No | — |
+| 8 | Daily SnapShot, whole-month Projected, 14 prior-year months, working days, immutable cutoff sheets, PDF/CSV | `src/lib/stage4/snapshot.ts`, `src/server/stage4/snapshot.ts`, `cutoff.ts`, `caches.ts`, `snapshotPdf.ts` | `snapshot.test.ts`, `ops.test.ts`, `stage4Fixes.test.ts`, `stage5a.test.ts`, `samples.test.ts` | Yes | Yes | Pending (PDF inspected) | No | Prior-year figures need 14 months of upstream history |
+| 9 | Payroll calendars, current/frozen reports, daily detail, comparisons, once-only freezes | `src/lib/stage4/payroll.ts`, `src/server/stage4/payroll.ts`, `/payroll` | `ops.test.ts`, `stage4Fixes.test.ts`, `delivery.test.ts` | Yes | Yes | Pending | No | — |
+| 10 | Scheduled report types, creator + extras, manual runs, delivery history, technical alerts | `src/server/stage4/playbooks.ts`, `mail.ts`, `ops.ts` | `delivery.test.ts` (SMTP capture service only) | Yes | Yes | Pending | No | No real mail server used |
+| 11 | Morning PDF: operatory headers/colours, gross/net, appointment-based provider totals, broad blockouts, overlaps, unavailable offices, `[INCOMPLETE]` | `src/server/stage4/morning.ts`, `playbooks.ts` | `delivery.test.ts`, `stage5a.test.ts`, `stage4Fixes.test.ts`, `samples.test.ts` | Yes | Yes | PDF inspected | No | — |
+| 12 | Exact original QR62314 execution/parsing; copy checks | `src/server/reports/qr62314.ts`, `sql/qr62314.sql`, `src/server/stage4/checks.ts` | `qr62314.test.ts` (checksum, unnamed/base64/formatted/percent columns, retries), `delivery.test.ts` (emulated execution, copy check) | Yes | Yes (against a Postgres emulation of the script) | n/a | No | Whether Open Dental's ShortQuery accepts the multi-statement script, and the exact renamed column keys, are unverified |
+| 13 | Microsoft personal and organization connections, both approval-link purposes, directory selection, reconnect/disconnect | `src/server/ms/identity.ts`, `service.ts`, `src/services/apiMs.ts`, `/microsoft/*`, `src/components/tm/microsoft.tsx` | `ms.test.ts`, `guardsMs.test.ts`, `integration5e.test.ts` | Yes | Yes (simulated identity/Graph) | Pending | No | No Microsoft auth library installed: protocol implemented with `jose`; refresh tokens keyed from MS_CLIENT_SECRET |
+| 14 | Durable background Inbox sync, retained messages, visibility, freshness | `src/server/ms/mail.ts`, `runtime.ts` | `mail.test.ts` | Yes | Yes (simulated Graph) | n/a | No | Quoted-history detection is heuristic |
+| 15 | Inbox search/reader/quoted history; responsive navigation | `src/components/tm/email.tsx`, `src/server/ms/email.ts`, `/email` | `mail.test.ts` (server paths, zero Graph calls) | Yes | Server side only | Pending | No | UI compiles and builds; not viewed |
+| 16 | Five assistant tools, patient index, fixed-field patient records, private streamed chat, original policy | `src/server/assistant/*`, `src/components/tm/assistant.tsx` | `assistant.test.ts`, `guardsMs.test.ts` | Yes | Yes (simulated model) | Pending | **Unavailable** until `@anthropic-ai/sdk` is installed and ANTHROPIC_API_KEY set | Model `claude-opus-5-5` and `output_config.effort` unconfirmed |
+| 17 | Configuration, redacted Settings, deployment and operations docs | `src/lib/manifest.ts`, `src/lib/*Settings.ts`, `.env.example`, this document | `stage1.test.ts`, `ms.test.ts`, `assistant.test.ts`, `integration5e.test.ts` (no secrets or server modules in client code; build bundle grep) | Yes | Yes | Pending | n/a | — |
+
+### Stage 5E verification performed
+
+- Integration: every `/api/*`, `/microsoft/*` and `/healthz` handler is checked automatically to apply the platform viewer guard, or its own documented control (cron secret, invitation token, single-use browser-bound flow, health probe). Email administrator, mailbox-owner and chat-owner checks are enforced in the services and covered by `ms.test.ts`, `mail.test.ts` and `assistant.test.ts`.
+- Lanes: cron wake-up (`/api/cron/tick`) now also triggers the patient-index lane (previously boot/timer only). Dental sync, reports, operations, mail and patient index each have their own re-entrancy flag and never wait on each other. Mail and patient index start even when SYNC_ENABLED=false.
+- Read-only: delegated scopes are exactly `openid profile email offline_access User.Read Mail.Read`; application consent is `/.default` for User.ReadBasic.All and Mail.Read; no send/write scope or method exists; the Open Dental client allows only GET and the ShortQuery PUT (single SELECT, or the checksum-verified QR62314 asset). Reply drafts exist only as assistant text in the app.
+- Secrets: the production client bundle contains setting *names* only (the Settings manifest) — no values, token handling, SQL, policy text or the QR62314 asset (checked by searching `.output/public`).
+- Migrations: 0006–0008 only add email/assistant objects (asserted: none touch report artifacts, sends, cutoffs or dental tables). All 9 migrations apply to fresh isolated schemas in every database test. The development database currently holds **no frozen reports** (no live data yet), so preservation of existing frozen reports is verified by tests (`insertFrozen` never overwrites; migration audit), not by comparing real saved reports.
+- PDFs: `docs/samples/daily-snapshot-sample.pdf` (13 offices, one unavailable, totals and summary) and `docs/samples/morning-schedule-sample.pdf` (11 used of 12 operatories with no empty column, overlap lanes, gross ≠ net in headers/body/provider totals, a broad lunch blockout across used columns, a narrow meeting blockout, read time, an unavailable-office page) were rendered from synthetic data and inspected as rendered pages. Found and fixed: the SnapShot footnote still described Projected as month-to-date; it now says whole month.
+- Browser: not available (Chromium missing). Overview, office tabs, Payroll, Settings and Email at desktop/mobile sizes and light/dark themes remain **pending**.
+- Retained tests: the 261 tests of the Stage 4 review run are all still present and passing, except one replaced in Stage 5A as instructed ("baseline SQL is independent of the ledger SQL" tested the removed rewritten baseline; it was replaced by the QR62314 checksum/parsing tests). One Stage 3 assertion that read an unordered first row was made deterministic in 5A. No assertion was removed to obtain a green result, and no test is skipped.
+
+### Remaining differences from the specification
+
+1. **Live verification**: nothing has been run against real Open Dental, Microsoft 365, Anthropic or an SMTP server.
+2. **Browser review**: no screen (including the Email page and Microsoft card at mobile size or in dark theme) has been viewed.
+3. **Anthropic SDK**: added to `package.json` but not installed here (the lockfile updates on the next install). The assistant reports "unavailable" until installed and keyed. `claude-opus-5-5` availability and the effort parameter are unconfirmed.
+4. **Microsoft authentication library**: none installed (MSAL unavailable); authorization code + PKCE + OIDC implemented directly with `jose` token verification.
+5. **QR62314 on a live server**: the exact script runs through a trusted path, but whether Open Dental's ShortQuery endpoint accepts a multi-statement script, and how it names repeated unnamed columns, is unverified. Provider code counts are stored, not compared (no application equivalent).
+6. **Token key coupling**: rotating MS_CLIENT_SECRET makes every personal mailbox "Reconnect required".
+7. **Organization disconnect**: stops use in the app; withdrawing the consent itself must be done in Microsoft Entra.
+8. **Email**: Inbox folder only (other folders are not read), as specified; quoted-history detection is pattern based; attachments are flagged, not read.
+9. **Phone matching**: last 7–10 digits (original behaviour), so different numbers sharing those digits can both match.
+10. **Message↔patient index table** (`ms_patient_index`) exists but is not populated; the assistant matches patients on demand instead.
+11. **Timers**: in-process intervals (mail 15 s, patient index 5 min, operations 1 min) are verified by wiring tests, not by running a long-lived server; deployments should also call `/api/cron/tick`.
+
+## Configuration and handover
+
+All settings are server-side environment variables; changes take effect after restart. Settings shows only whether each is set. Until secrets are added the app runs normally and shows: offices "awaiting keys", report email "held" (SMTP), Microsoft 365 "Not configured", and the email assistant "unavailable".
+
+### Required for production
+| Setting | Purpose | Default |
+|---|---|---|
+| `PUBLIC_URL` | Public https address of the app (Microsoft redirect base) | — |
+| `OD_LOCATIONS` + `OD_LOC_<PREFIX>_DEVELOPER_KEY` / `_CUSTOMER_KEY` (optional `_NAME`) | Offices and their Open Dental keys (PREFIX = office name in UPPER_CASE words joined by `_`) | — |
+| `ALLOWED_EMAIL_DOMAINS` | Restrict sign-in to these email domains | any invited user |
+| `SYNC_CRON_SECRET` | ≥ 24 characters; external scheduler calls `POST <PUBLIC_URL>/api/cron/tick` every 5–10 minutes with `Authorization: Bearer <secret>` | — (cron endpoint disabled) |
+| `SMTP_SERVER`, `SMTP_PORT` (587 STARTTLS or 465 TLS), `SMTP_USERNAME` (From address), `SMTP_PASSWORD` | Report delivery | smtp.gmail.com / 587 |
+| `DATA_ALERT_EMAILS` | Technical alerts (incomplete sheets, unreadable offices, check findings, delivery failures) | alerts only logged |
+
+### Microsoft 365 (optional until mailboxes are wanted)
+| Setting | Purpose | Default |
+|---|---|---|
+| `MS_CLIENT_ID` | Application (client) ID | — (Not configured) |
+| `MS_CLIENT_SECRET` | Client secret value (also keys refresh-token encryption) | — |
+| `MS_TENANT_ID` | Optional: pin one tenant (GUID); disables organization switching | any organization |
+| `MS_LINK_AUTHORITY` | `organizations` or `common` | `organizations` |
+| `EMAIL_ADMINS` | Comma-separated platform account emails allowed to manage the organization connection and shared mailboxes | none |
+| `MAIL_POLL_SECONDS` | Mailbox poll interval | 60 |
+| `MAIL_BACKFILL_DAYS` | First-import window | 30 |
+| `DIRECTORY_REFRESH_HOURS` | Directory refresh interval | 6 |
+| `MS_LOGIN_URL`, `MS_GRAPH_URL` | **Test-only** endpoint overrides; ignored (with a warning) in production | Microsoft endpoints |
+
+Microsoft app registration (Microsoft Entra ID → App registrations):
+1. Supported account types: accounts in any organizational directory (or single tenant, then set `MS_TENANT_ID`).
+2. Redirect URI (platform "Web"): **`<PUBLIC_URL>/microsoft/approved`** — exactly, for example `https://tm.example.com/microsoft/approved`.
+3. Certificates & secrets: create a client secret; set `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
+4. API permissions, Microsoft Graph:
+   - Delegated (personal mailboxes): `openid`, `profile`, `email`, `offline_access`, `User.Read`, `Mail.Read`.
+   - Application (organization/shared mailboxes): `User.ReadBasic.All`, `Mail.Read` — granted through the in-app organization approval (admin consent with `/.default`).
+   - Do **not** add send/write permissions; the app never uses them.
+5. Optionally restrict application mail access with an Exchange application access policy to the chosen shared mailboxes.
+
+### Email assistant (optional)
+| Setting | Purpose | Default |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Anthropic API key (server-only) | — (assistant unavailable) |
+| `EMAIL_MODEL` | Model identifier; availability is confirmed before use; no fallback model | `claude-opus-5-5` |
+| `EMAIL_CHAT_EFFORT` | `low`, `medium` or `high` | `medium` |
+
+Also run a package install so `@anthropic-ai/sdk` (listed in `package.json`) is installed.
+
+### Other optional settings
+`PLAYBOOK_TZ` (America/New_York), `FEATURE_EXTENDED_TABS` (false), `OD_BASE_URL`, `OD_TIMEOUT_MS`, `OD_RETRIES`, `OD_CONCURRENCY`, `SYNC_ENABLED`, `SYNC_*` cadences, `LEDGER_ENABLED`, report/Stage 4 timing settings, `DATA_CHECKS`, `REPORT_CHECK_TIME`, `COPY_CHECK_TIME` — each listed with its default, range and purpose in Settings → Configuration manifest and in `.env.example`.
+
+### Operations
+- Background lanes start at server boot (after `SYNC_BOOT_DELAY_SECONDS`): dental sync, reports, operations (cutoffs/deliveries/freezes/checks), mail, patient index. The external cron call wakes all of them. Page and assistant reads use stored data only.
+- Logs contain error classes, statuses and counts only — never tokens, secrets, message bodies, SQL parameters or database URLs.
+- Database: `bun run db:migrate` applies migrations; `bun run db:status` lists tables. Migrations 0006–0008 add the Microsoft, mail and assistant tables.
+- After credentials are added: verify one office sync, the QR62314 reconciliation, one Microsoft personal connection and organization approval, one mailbox import, an assistant question, and one SMTP delivery — none of these has been live-tested yet.
 
 ## Stage 1 — foundation
 
@@ -388,9 +494,10 @@ Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` an
 - **Members/recipients**: the creator's email comes from the platform sign-in. In development open-access mode there is no account email, so schedules cannot be created there.
 
 ## Not built yet (later stages, not claimed)
-Final acceptance work (not started). Microsoft 365 connections (5B), inbox synchronization with the Email page (5C) and the email assistant (5D) are above; message-to-patient indexing of email (`ms_patient_index`) remains unused.
+Nothing further is planned in this replica. Remaining differences are listed in the final matrix above.
 
 ## Configuration you need to add (then restart)
+See **Configuration and handover** above for the complete, current list (this short list is kept from Stage 4).
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).
 2. `ALLOWED_EMAIL_DOMAINS`.
 3. Recommended: `SYNC_CRON_SECRET` (random, ≥ 24 characters), and an external scheduler calling `POST <app URL>/api/cron/tick` every 5–10 minutes with header `Authorization: Bearer <secret>`.

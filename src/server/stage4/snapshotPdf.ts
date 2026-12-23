@@ -239,7 +239,7 @@ export function renderSnapshotPdf(sheet: SnapshotSheet): {
   });
   y += 4 * 12 + 4;
   const notes = [
-    "Production = provider-report Tot Prod (completed fees incl. units + adjustments − received write-offs). Collections = patient splits + insurance checks by CheckDate. New patients = first completed appointment ever. Projected = completed month-to-date net production + treatment-planned work on appointments still Scheduled this month. “—” = unavailable (never shown as zero). * = partial data.",
+    "Production = provider-report Tot Prod (completed fees incl. units + adjustments − received write-offs). Collections = patient splits + insurance checks by CheckDate. New patients = first completed appointment ever. Projected = completed net production for the whole month (including later-dated entries) + treatment-planned work on appointments still Scheduled this month. “—” = unavailable (never shown as zero). * = partial data.",
     ...sheet.offices
       .filter((o) => o.state === "partial" || o.state === "unavailable")
       .map(

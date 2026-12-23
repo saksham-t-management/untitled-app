@@ -12,6 +12,7 @@ type G = typeof globalThis & {
     lastOpsError?: string | null;
     lastArCheckAt?: number;
     mailDraining?: boolean;
+    indexDraining?: boolean;
     lastMailAt?: string | null;
     lastMailError?: string | null;
   };
@@ -177,12 +178,37 @@ export const mailLaneTick = createServerOnlyFn(async (reason: string) => {
   }
 });
 
+/** Patient lookup upkeep: rebuild offices whose published generation changed. Never pulls. */
+export const patientIndexTick = createServerOnlyFn(async (reason: string) => {
+  if (state.indexDraining) return { skipped: true };
+  state.indexDraining = true;
+  try {
+    const { getDb } = await import("@/lib/db");
+    const { getConfig } = await import("@/server/core");
+    const { patientIndexUpkeep } = await import(
+      "@/server/assistant/patientIndex"
+    );
+    const db = (await getDb()) as unknown as import("@/server/sync/store").Db;
+    const rebuilt = await patientIndexUpkeep(
+      db,
+      getConfig().offices.offices.map((o) => o.slug),
+    );
+    return { reason, rebuilt };
+  } catch (e) {
+    console.error(`[patient-index] upkeep failed: ${(e as Error).name}`);
+    return { error: true };
+  } finally {
+    state.indexDraining = false;
+  }
+});
+
 /** Schedule due offices, then drain the queue. Re-entrant calls are no-ops. */
 export const tick = createServerOnlyFn(async (reason: string) => {
   // The report lane runs on its own: a long sync never delays report upkeep.
   setTimeout(() => void reportTick(reason), 0);
   setTimeout(() => void opsTick(reason), 0);
   setTimeout(() => void mailLaneTick(reason), 0);
+  setTimeout(() => void patientIndexTick(reason), 0);
   if (state.draining) return { skipped: true };
   state.draining = true;
   try {
@@ -230,25 +256,9 @@ export const startBackground = createServerOnlyFn(async () => {
   const { parseSyncSettings } = await import("@/lib/syncSettings");
   const s = parseSyncSettings(process.env).settings;
   // Patient lookup index: at boot and every five minutes when a snapshot changed.
-  const indexUpkeep = async () => {
-    try {
-      const { getDb } = await import("@/lib/db");
-      const { getConfig } = await import("@/server/core");
-      const { patientIndexUpkeep } = await import(
-        "@/server/assistant/patientIndex"
-      );
-      const db = (await getDb()) as unknown as import("@/server/sync/store").Db;
-      await patientIndexUpkeep(
-        db,
-        getConfig().offices.offices.map((o) => o.slug),
-      );
-    } catch (e) {
-      console.error(`[patient-index] upkeep failed: ${(e as Error).name}`);
-    }
-  };
   setTimeout(() => {
-    void indexUpkeep();
-    setInterval(() => void indexUpkeep(), 300000).unref?.();
+    void patientIndexTick("boot");
+    setInterval(() => void patientIndexTick("interval"), 300000).unref?.();
   }, s.bootDelaySec * 1000).unref?.();
   // Mail lane starts at boot regardless of Open Dental sync; checks every 15 s, polls per MAIL_POLL_SECONDS.
   setTimeout(() => {
