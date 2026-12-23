@@ -50,7 +50,7 @@ export const S4_SQL = {
 
   // ---- Morning schedule (direct read at send time) ----
   operatories: () =>
-    `SELECT OperatoryNum AS id, OpName AS name, Abbrev AS abbr, ItemOrder AS ord, IsHidden AS hidden FROM operatory ORDER BY ItemOrder, OperatoryNum`,
+    `SELECT OperatoryNum AS id, OpName AS name, Abbrev AS abbr, ItemOrder AS ord, IsHidden AS hidden, IsHygiene AS ishyg, ProvDentist AS dentist, ProvHygienist AS hygienist FROM operatory ORDER BY ItemOrder, OperatoryNum`,
   providers: () =>
     `SELECT ProvNum AS id, Abbr AS abbr, FName AS fname, LName AS lname, IsSecondary AS hyg, ProvColor AS color, IsHidden AS hidden, IsHiddenReport AS hiddenrep, ItemOrder AS ord FROM provider ORDER BY ItemOrder, ProvNum`,
   /** Only the last initial is read, never the full surname. */

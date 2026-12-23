@@ -32,6 +32,7 @@ const toMin = (t: string) => {
   const m = /(\d{1,2}):(\d{2})/.exec(t);
   return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
 };
+const round2 = (n: number) => Math.round(n * 100) / 100;
 const hhmm = (m: number) =>
   `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
@@ -40,6 +41,11 @@ export type SchedOp = {
   name: string;
   abbr: string;
   missing?: boolean;
+  hidden?: boolean;
+  /** Operatory set up for hygiene; its assigned hygienist colours the header first. */
+  isHygiene?: boolean;
+  dentist?: number;
+  hygienist?: number;
 };
 export type SchedProvider = {
   id: number;
@@ -59,13 +65,16 @@ export type SchedAppt = {
   color: Rgb | null;
   patient: string;
   procedures: string[];
+  /** Net production (gross − insurance write-offs, + linked adjustments by preference). */
   production: number;
+  gross: number;
 };
 export type SchedBlockout = {
   id: number;
   start: number;
   end: number;
   ops: number[];
+  /** Broad blockout: no chairs listed, or at least max(3, ceil(visible chairs / 2)). Drawn across every used column. */
   officeWide: boolean;
   type: string;
   color: Rgb | null;
@@ -76,8 +85,16 @@ export type OfficeSchedule = {
   providers: SchedProvider[];
   appts: SchedAppt[];
   blockouts: SchedBlockout[];
-  providerTotals: Array<{ prov: number; label: string; production: number }>;
+  providerTotals: Array<{
+    prov: number;
+    label: string;
+    production: number;
+    gross: number;
+  }>;
+  /** Net and gross production per operatory id. */
+  opTotals: Record<number, { net: number; gross: number }>;
   officeTotal: number;
+  officeGross: number;
   adjustmentsInProduction: boolean;
 };
 
@@ -170,7 +187,8 @@ export function buildSchedule(x: {
     hygienist: num(p.hyg) === 1,
   }));
   const byProv = new Map(providers.map((p) => [p.id, p]));
-  const totals = new Map<number, number>();
+  const totals = new Map<number, { net: number; gross: number }>();
+  const opTotals: Record<number, { net: number; gross: number }> = {};
   const apptProcs = new Map<number, Row[]>();
   // Only treatment-planned (1) and complete (2) procedures count, as in the original.
   for (const p of x.procs) {
@@ -185,18 +203,24 @@ export function buildSchedule(x: {
       const id = num(a.id);
       const list = apptProcs.get(id) ?? [];
       let production = 0;
+      let gross = 0;
       for (const p of list) {
         const pid = num(p.id);
-        // Gross fee incl. units − estimated/actual insurance write-off (+ linked adjustments by preference).
-        const v =
+        // Gross fee incl. units; net − estimated/actual insurance write-off (+ linked adjustments by preference).
+        gross += num(p.fee);
+        production +=
           num(p.fee) -
           (x.wo.get(pid) ?? 0) +
           (x.adjustmentsInProduction ? (x.adj.get(pid) ?? 0) : 0);
-        production += v;
-        // Procedure-level provider keeps hygiene assignments.
-        const prov = num(p.prov) || num(a.prov);
-        totals.set(prov, (totals.get(prov) ?? 0) + v);
       }
+      // The whole appointment goes to the hygienist on hygiene visits, otherwise to the provider.
+      const prov =
+        num(a.ishyg) === 1 && num(a.hyg) > 0 ? num(a.hyg) : num(a.prov);
+      const t = totals.get(prov) ?? { net: 0, gross: 0 };
+      totals.set(prov, { net: t.net + production, gross: t.gross + gross });
+      const op = num(a.op);
+      const o = opTotals[op] ?? { net: 0, gross: 0 };
+      opTotals[op] = { net: o.net + production, gross: o.gross + gross };
       const at = str(a.aptat);
       const descr = list.map((p) => str(p.abbr) || str(p.code)).filter(Boolean);
       return {
@@ -216,10 +240,14 @@ export function buildSchedule(x: {
               .split(",")
               .map((s) => s.trim())
               .filter(Boolean),
-        production: Math.round(production * 100) / 100,
+        production: round2(production),
+        gross: round2(gross),
       };
     });
   const directory = new Set(x.ops.map((o) => num(o.id)));
+  // A blockout on at least max(3, ceil(visible operatories / 2)) chairs is broad.
+  const visible = x.ops.filter((o) => num(o.hidden) !== 1).length;
+  const broadAt = Math.max(3, Math.ceil(visible / 2));
   const groups = new Map<number, SchedBlockout>();
   for (const b of x.blocks) {
     const id = num(b.id);
@@ -243,29 +271,43 @@ export function buildSchedule(x: {
     ...g,
     officeWide:
       g.ops.length === 0 ||
+      g.ops.length >= broadAt ||
       (directory.size > 0 && [...directory].every((d) => g.ops.includes(d))),
   }));
   const ops: SchedOp[] = x.ops.map((o) => ({
     id: num(o.id),
     name: str(o.name),
     abbr: str(o.abbr),
+    hidden: num(o.hidden) === 1,
+    isHygiene: num(o.ishyg) === 1,
+    dentist: num(o.dentist),
+    hygienist: num(o.hygienist),
   }));
-  const total = [...totals.values()].reduce((s, v) => s + v, 0);
+  const sumOf = (k: "net" | "gross") =>
+    round2([...totals.values()].reduce((s, v) => s + v[k], 0));
   return {
     ops,
     providers,
     appts,
     blockouts,
     providerTotals: [...totals]
-      .map(([prov, production]) => ({
+      .map(([prov, t]) => ({
         prov,
         label:
           byProv.get(prov)?.label ??
           (prov ? `Provider #${prov}` : "No provider"),
-        production: Math.round(production * 100) / 100,
+        production: round2(t.net),
+        gross: round2(t.gross),
       }))
       .sort((a, b) => b.production - a.production),
-    officeTotal: Math.round(total * 100) / 100,
+    opTotals: Object.fromEntries(
+      Object.entries(opTotals).map(([k, v]) => [
+        k,
+        { net: round2(v.net), gross: round2(v.gross) },
+      ]),
+    ),
+    officeTotal: sumOf("net"),
+    officeGross: sumOf("gross"),
     adjustmentsInProduction: x.adjustmentsInProduction,
   };
 }
@@ -355,7 +397,32 @@ export type MorningOfficeResult = {
   error?: string;
   attempts: number;
   schedule?: OfficeSchedule;
+  /** Actual read time, practice time (HH:MM). */
+  readAt?: string;
 };
+
+export const NEUTRAL_HEADER: Rgb = hex("#5f6b7a");
+
+/**
+ * Column header colour: the operatory's assigned hygienist (hygiene chairs) or
+ * dentist, then the other assigned provider, then the colour of the column's
+ * first coloured appointment, then a neutral fallback.
+ */
+export function headerColor(op: SchedOp, s: OfficeSchedule): Rgb {
+  const colorOf = (id?: number) =>
+    id ? (s.providers.find((p) => p.id === id)?.color ?? null) : null;
+  const order = op.isHygiene
+    ? [op.hygienist, op.dentist]
+    : [op.dentist, op.hygienist];
+  for (const id of order) {
+    const c = colorOf(id);
+    if (c) return c;
+  }
+  const appt = s.appts
+    .filter((a) => a.op === op.id && a.color)
+    .sort((a, b) => a.start - b.start || a.id - b.id)[0];
+  return appt?.color ?? NEUTRAL_HEADER;
+}
 
 const money = (v: number) =>
   v.toLocaleString("en-US", {
@@ -411,13 +478,23 @@ export function renderMorningPdf(
     }
     const s = o.schedule;
     const L = layoutSchedule(s);
-    p.text(`Scheduled production ${money(s.officeTotal)}`, W - M, 28, {
-      size: 11,
-      bold: true,
-      align: "right",
-    });
+    p.text(
+      `Scheduled production ${money(s.officeTotal)} net${s.officeGross !== s.officeTotal ? ` · ${money(s.officeGross)} gross` : ""}`,
+      W - M,
+      28,
+      { size: 11, bold: true, align: "right" },
+    );
+    if (o.readAt)
+      p.text(`Read from Open Dental at ${o.readAt}`, W / 2, 56, {
+        size: 7.5,
+        color: MUTED,
+        align: "center",
+      });
     const provLine = s.providerTotals
-      .map((t) => `${t.label} ${money(t.production)}`)
+      .map(
+        (t) =>
+          `${t.label} ${money(t.production)}${t.gross !== t.production ? ` (gross ${money(t.gross)})` : ""}`,
+      )
       .join("   ·   ");
     wrapText(provLine || "No scheduled production", 520, 7.5)
       .slice(0, 3)
@@ -433,7 +510,7 @@ export function renderMorningPdf(
     const gridW = W - 2 * M - gutter;
     const cols = Math.max(1, L.columns.length);
     const colW = gridW / cols;
-    const headH = 16;
+    const headH = 26;
     const gridTop = top + headH;
     const gridH = H - gridTop - 22;
     const pxPerMin = gridH / Math.max(60, L.endMin - L.startMin);
@@ -447,14 +524,23 @@ export function renderMorningPdf(
       );
     L.columns.forEach((c, i) => {
       const x = M + gutter + i * colW;
-      p.rect(x, top, colW, headH, { fill: BRAND });
-      p.text(c.abbr || c.name, x + colW / 2, top + 11, {
+      const fill = headerColor(c, s);
+      const ink = inkOn(fill);
+      const t = s.opTotals[c.id] ?? { net: 0, gross: 0 };
+      p.rect(x, top, colW, headH, { fill });
+      p.text(c.name || c.abbr, x + colW / 2, top + 10, {
         size: 8,
         bold: true,
-        color: [1, 1, 1],
+        color: ink,
         align: "center",
         maxWidth: colW - 4,
       });
+      p.text(
+        `${money(t.net)}${t.gross !== t.net ? ` (gross ${money(t.gross)})` : ""}`,
+        x + colW / 2,
+        top + 21,
+        { size: 7, color: ink, align: "center", maxWidth: colW - 4 },
+      );
       p.line(x, gridTop, x, gridTop + gridH, BORDER, 0.5);
     });
     for (let m = L.startMin; m <= L.endMin; m += 15) {
@@ -522,7 +608,10 @@ export function renderMorningPdf(
         },
         { t: provLabel, bold: false },
         { t: a.procedures.join(", "), bold: false },
-        { t: money(a.production), bold: true },
+        {
+          t: `${money(a.production)}${a.gross !== a.production ? ` (gross ${money(a.gross)})` : ""}`,
+          bold: true,
+        },
       ];
       const maxLines = Math.max(1, Math.floor((h - 2) / 7.5));
       lines

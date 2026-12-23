@@ -1,8 +1,7 @@
 /**
  * Data checks.
- * - Report reconciliation: application figures vs an independently written,
- *   read-only Practice Production & Collections baseline EQUIVALENT to QR62314
- *   (the original SQL text is not available; this is not a reproduction).
+ * - Report reconciliation: application figures vs the original Open Dental
+ *   QR62314 report, run byte-for-byte from its checksum-verified asset.
  * - Copy check: stored record counts/amounts by resource and day vs direct
  *   queries, inside the windows each pull advertised, with record drill-down.
  */
@@ -14,6 +13,7 @@ import {
   zonedInstant,
 } from "@/lib/stage4/time";
 import type { OdClient } from "@/server/od/client";
+import { QR_CODES, type QrResult, runQr62314 } from "@/server/reports/qr62314";
 import {
   ledgerCoverage,
   readLedger,
@@ -34,37 +34,13 @@ const lit = (d: string) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export const BASELINE_CODES = [
-  "D0120",
-  "D0140",
-  "D0150",
-  "ZCA031",
-  "ZCA032",
-  "ZCA033",
-  "ZCA034",
-] as const;
+export const BASELINE_CODES = QR_CODES;
 export const BASELINE_LABEL =
-  "Practice Production and Collections baseline — an independently implemented equivalent of QR62314 (original SQL bytes unavailable; not an exact-text reproduction).";
+  "Practice Production and Collections: the original Open Dental QR62314 report, run unchanged (checksum-verified) and compared with the application's stored figures.";
 
-/** Independent baseline SQL (does not reuse the application's ledger queries). */
-export const BASELINE_SQL = {
-  gross: (a: string, b: string) =>
-    `SELECT DATE(pl.ProcDate) AS d, pl.ProvNum AS p, SUM(pl.ProcFee * (pl.UnitQty + pl.BaseUnits)) AS v FROM procedurelog pl WHERE pl.ProcStatus = 2 AND pl.ProcDate >= ${lit(a)} AND pl.ProcDate <= ${lit(b)} GROUP BY DATE(pl.ProcDate), pl.ProvNum ORDER BY d, p`,
-  adjustments: (a: string, b: string) =>
-    `SELECT DATE(adj.AdjDate) AS d, adj.ProvNum AS p, SUM(adj.AdjAmt) AS v FROM adjustment adj WHERE adj.AdjDate >= ${lit(a)} AND adj.AdjDate <= ${lit(b)} GROUP BY DATE(adj.AdjDate), adj.ProvNum ORDER BY d, p`,
-  writeoffs: (a: string, b: string) =>
-    `SELECT DATE(cp.DateCP) AS d, cp.ProvNum AS p, SUM(cp.WriteOff) AS v FROM claimproc cp WHERE cp.Status IN (1, 4) AND cp.DateCP >= ${lit(a)} AND cp.DateCP <= ${lit(b)} GROUP BY DATE(cp.DateCP), cp.ProvNum ORDER BY d, p`,
-  patientPayments: (a: string, b: string) =>
-    `SELECT DATE(pm.PayDate) AS d, SUM(pm.PayAmt) AS v FROM payment pm WHERE pm.PayDate >= ${lit(a)} AND pm.PayDate <= ${lit(b)} GROUP BY DATE(pm.PayDate) ORDER BY d`,
-  insuranceChecks: (a: string, b: string) =>
-    `SELECT DATE(cpay.CheckDate) AS d, SUM(cpay.CheckAmt) AS v FROM claimpayment cpay WHERE cpay.IsPartial = 0 AND cpay.CheckDate >= ${lit(a)} AND cpay.CheckDate <= ${lit(b)} GROUP BY DATE(cpay.CheckDate) ORDER BY d`,
-  newPatients: (a: string, b: string) =>
-    `SELECT DATE(fp.FirstProc) AS d, COUNT(*) AS n FROM (SELECT pl.PatNum, MIN(pl.ProcDate) AS FirstProc FROM procedurelog pl INNER JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum WHERE pl.ProcStatus = 2 AND pc.ProcCode NOT IN ('D9986', 'D9987') GROUP BY pl.PatNum) fp WHERE fp.FirstProc >= ${lit(a)} AND fp.FirstProc <= ${lit(b)} GROUP BY DATE(fp.FirstProc) ORDER BY d`,
-  codeCounts: (a: string, b: string) =>
-    `SELECT DATE(pl.ProcDate) AS d, pc.ProcCode AS c, COUNT(*) AS n FROM procedurelog pl INNER JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum WHERE pl.ProcStatus = 2 AND pc.ProcCode IN (${BASELINE_CODES.map((c) => `'${c}'`).join(", ")}) AND pl.ProcDate >= ${lit(a)} AND pl.ProcDate <= ${lit(b)} GROUP BY DATE(pl.ProcDate), pc.ProcCode ORDER BY d, c`,
-  providers: () =>
-    `SELECT pv.ProvNum AS p, pv.Abbr AS a FROM provider pv WHERE pv.IsHidden = 0 AND pv.IsHiddenReport = 0 ORDER BY pv.ProvNum`,
-} as const;
+/** Non-hidden provider directory used to match QR62314 provider labels to provider numbers. */
+export const QR_PROVIDER_SQL =
+  "SELECT pv.ProvNum AS p, pv.Abbr AS a FROM provider pv WHERE pv.IsHidden = 0 AND pv.IsHiddenReport = 0 ORDER BY pv.ProvNum";
 
 /**
  * Baseline cell parser: numbers, numeric strings, formatted amounts
@@ -131,81 +107,54 @@ const windowsFor = (
   ytd: { from: `${date.slice(0, 4)}-01-01`, to: date },
 });
 
-/** Baseline figures for one office (read-only, independent queries). */
+/** Report figures for one office: the original QR62314 plus the provider directory. */
 export async function baselineFigures(
   client: OdClient,
-  date: string,
   maxPages: number,
+  sleep?: (ms: number) => Promise<void>,
 ) {
-  const w = windowsFor(date);
-  const q = (s: string) => shortQueryAll(client, s, maxPages);
-  const [gross, adj, wo, pay, ins, np, codes, provs] = [
-    await q(BASELINE_SQL.gross(w.ytd.from, date)),
-    await q(BASELINE_SQL.adjustments(w.ytd.from, date)),
-    await q(BASELINE_SQL.writeoffs(w.ytd.from, date)),
-    await q(BASELINE_SQL.patientPayments(w.ytd.from, date)),
-    await q(BASELINE_SQL.insuranceChecks(w.ytd.from, date)),
-    await q(BASELINE_SQL.newPatients(w.ytd.from, date)),
-    await q(BASELINE_SQL.codeCounts(w.mtd.from, date)),
-    await q(BASELINE_SQL.providers()),
-  ];
-  const day = (r: Record<string, unknown>) => baselineText(r.d).slice(0, 10);
-  const sumIn = (
-    rows: Record<string, unknown>[],
-    k: Window,
-    key = "v",
-    prov?: number,
-  ) =>
-    r2(
-      rows
-        .filter(
-          (r) =>
-            day(r) >= w[k].from &&
-            day(r) <= w[k].to &&
-            (prov === undefined || baselineValue(r.p) === prov),
-        )
-        .reduce((s, r) => s + (baselineValue(r[key]) ?? 0), 0),
-    );
-  const out = {} as Record<Window, Figures>;
+  const qr = await runQr62314(client, { maxPages, sleep });
+  const dir = (await shortQueryAll(client, QR_PROVIDER_SQL, maxPages)).map(
+    (r) => ({ provNum: baselineValue(r.p) ?? -1, label: baselineText(r.a) }),
+  );
+  return toBaseline(qr, dir);
+}
+
+/** Shape a parsed QR62314 result for comparison. Absent windows are unavailable. */
+export function toBaseline(
+  qr: QrResult,
+  directory: Array<{ provNum: number; label: string }>,
+) {
+  const empty = qr.rows === 0; // no transactions this year: the report's totals are zero
+  const figures = {} as Record<Window, Figures>;
   for (const k of ["current", "mtd", "ytd"] as Window[]) {
-    const g = sumIn(gross, k);
-    const a = sumIn(adj, k);
-    const x = sumIn(wo, k);
-    out[k] = {
-      gross: g,
-      adjustments: a,
-      writeoffs: x,
-      net: r2(g + a - x),
-      collections: r2(sumIn(pay, k) + sumIn(ins, k)),
-      newPatients: sumIn(np, k, "n"),
+    const t = qr.totals[k];
+    const z = empty ? 0 : null;
+    figures[k] = {
+      gross: t ? t.gross : z,
+      adjustments: t ? t.adjustments : z,
+      writeoffs: t ? t.writeoffs : z,
+      net: t ? t.net : z,
+      collections: t ? t.collections : z,
+      newPatients: t ? t.newPatients : z,
     };
   }
-  const providers = provs.map((p) => ({
-    provNum: baselineValue(p.p) ?? -1,
-    label: baselineText(p.a),
-  }));
-  const providerNet: Record<Window, Record<number, number>> = {
-    current: {},
-    mtd: {},
-    ytd: {},
+  const codeCounts = Object.fromEntries(
+    qr.providers.map((p) => [p.label, p.counts]),
+  );
+  return {
+    figures,
+    ratios: Object.fromEntries(
+      (["current", "mtd", "ytd"] as Window[]).map((k) => [
+        k,
+        qr.totals[k]?.ratio ?? null,
+      ]),
+    ) as Record<Window, number | null>,
+    providers: qr.providers,
+    directory,
+    codeCounts,
+    rows: qr.rows,
   };
-  for (const k of ["current", "mtd", "ytd"] as Window[])
-    for (const p of providers)
-      providerNet[k][p.provNum] = r2(
-        sumIn(gross, k, "v", p.provNum) +
-          sumIn(adj, k, "v", p.provNum) -
-          sumIn(wo, k, "v", p.provNum),
-      );
-  const codeCounts: Record<string, { day: number; mtd: number }> = {};
-  for (const c of BASELINE_CODES) codeCounts[c] = { day: 0, mtd: 0 };
-  for (const r of codes) {
-    const c = baselineText(r.c);
-    if (!codeCounts[c]) continue;
-    const n = baselineValue(r.n) ?? 0;
-    codeCounts[c].mtd += n;
-    if (day(r) === date) codeCounts[c].day += n;
-  }
-  return { figures: out, providers, providerNet, codeCounts };
 }
 
 /** Application figures from stored data (ledger cache + new-patient counts). */
@@ -289,18 +238,30 @@ const addMonthStr = (m: string) => {
   return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
 };
 
-/** Monetary difference > 0.005 or any count difference is a finding. Discrepancies are preserved, not redefined. */
+const NOTE: Partial<Record<Measure, string>> = {
+  newPatients:
+    "Definitions differ: application = first completed appointment; QR62314 = first completed procedure (excluding D9986/D9987 broken-appointment codes).",
+};
+
+/**
+ * Financial difference > 0.005 or any patient-count difference is a finding.
+ * A figure missing on either side is reported as unavailable, never a match.
+ * Provider code counts are preserved in the run but have no application
+ * equivalent, so they are not compared.
+ */
 export function compareFigures(
   office: string,
   app: Awaited<ReturnType<typeof applicationFigures>>,
-  base: Awaited<ReturnType<typeof baselineFigures>>,
+  base: ReturnType<typeof toBaseline>,
 ): ReportFinding[] {
   const out: ReportFinding[] = [];
+  const byLabel = new Map<string, number[]>();
+  for (const d of base.directory)
+    byLabel.set(d.label, [...(byLabel.get(d.label) ?? []), d.provNum]);
   for (const k of ["current", "mtd", "ytd"] as Window[]) {
     for (const m of MEASURES) {
       const a = app.figures[k][m];
       const b = base.figures[k][m];
-      const isCount = m === "newPatients";
       if (a === null || b === null) {
         out.push({
           office,
@@ -309,43 +270,73 @@ export function compareFigures(
           app: a,
           baseline: b,
           difference: null,
-          note: "unavailable on one side",
+          note: `unavailable on ${a === null && b === null ? "both sides" : a === null ? "the application side" : "the report side"}`,
         });
         continue;
       }
-      const d = r2(a - b);
-      if (isCount ? a !== b : Math.abs(a - b) > 0.005)
+      if (m === "newPatients" ? a !== b : Math.abs(a - b) > 0.005)
         out.push({
           office,
           window: k,
           measure: m,
           app: a,
           baseline: b,
-          difference: d,
-          note:
-            m === "newPatients"
-              ? "Definitions differ: application = first completed appointment; baseline = first completed procedure excluding D9986/D9987."
-              : m === "collections"
-                ? "Application = paysplits + insurance checks by CheckDate; baseline = patient payments by PayDate + finalized checks."
-                : undefined,
+          difference: r2(a - b),
+          note: NOTE[m],
         });
     }
     const pn = app.providerNet[k];
+    const seen = new Set<number>();
     for (const p of base.providers) {
-      const b = base.providerNet[k][p.provNum] ?? 0;
-      const a = pn ? (pn[p.provNum] ?? 0) : null;
-      if (a === null) continue;
+      const b = p.production[k];
+      const nums = byLabel.get(p.label) ?? [];
+      for (const n of nums) seen.add(n);
+      const a =
+        pn && nums.length
+          ? r2(nums.reduce((s, n) => s + (pn[n] ?? 0), 0))
+          : null;
+      if (a === null || b === null) {
+        out.push({
+          office,
+          window: k,
+          measure: "providerNet",
+          provider: p.label,
+          app: a,
+          baseline: b,
+          difference: null,
+          note: !nums.length
+            ? "provider label not found in the provider directory"
+            : "unavailable on one side",
+        });
+        continue;
+      }
       if (Math.abs(a - b) > 0.005)
         out.push({
           office,
           window: k,
           measure: "providerNet",
-          provider: p.label || `#${p.provNum}`,
+          provider: p.label,
           app: a,
           baseline: b,
           difference: r2(a - b),
         });
     }
+    // Listed providers absent from the report had no transactions: report value 0.
+    if (pn)
+      for (const d of base.directory) {
+        if (seen.has(d.provNum)) continue;
+        const a = r2(pn[d.provNum] ?? 0);
+        if (Math.abs(a) > 0.005)
+          out.push({
+            office,
+            window: k,
+            measure: "providerNet",
+            provider: d.label || `#${d.provNum}`,
+            app: a,
+            baseline: 0,
+            difference: a,
+          });
+      }
   }
   return out;
 }
@@ -704,7 +695,17 @@ export async function runDataCheck(
       try {
         const client = clientFor(deps, o);
         if (kind === "report") {
-          const base = await baselineFigures(client, today, 300);
+          let base: ReturnType<typeof toBaseline>;
+          try {
+            base = await baselineFigures(client, 300, deps.sleep);
+          } catch (e) {
+            offices[o.slug] = {
+              status: "could not run",
+              error: `QR62314 could not run: ${(e as Error).message.slice(0, 300)}`,
+              checkedAt: nowOf(deps).toISOString(),
+            };
+            continue;
+          }
           const app = await applicationFigures(
             deps.db,
             o.slug,
@@ -718,7 +719,9 @@ export async function runDataCheck(
             status: f.length ? "findings" : "ok",
             findings: f.length,
             baseline: base.figures,
+            ratios: base.ratios,
             application: app.figures,
+            providers: base.providers,
             codeCounts: base.codeCounts,
             notes: app.notes,
             checkedAt: nowOf(deps).toISOString(),
@@ -746,8 +749,10 @@ export async function runDataCheck(
     }
     const status =
       findings.length ||
-      Object.values(offices).some(
-        (o) => (o as { status: string }).status === "unreachable",
+      Object.values(offices).some((o) =>
+        ["unreachable", "could not run"].includes(
+          (o as { status: string }).status,
+        ),
       )
         ? "findings"
         : "ok";

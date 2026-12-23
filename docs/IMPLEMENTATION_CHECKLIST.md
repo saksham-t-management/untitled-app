@@ -1,9 +1,11 @@
 # T Management — implementation checklist
 
-Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Awaiting secrets** · **Live-verified** · **Blocked** (platform constraint).
-Nothing is **Live-verified**. No Open Dental credentials have been supplied.
+Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
+Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
+Test run (stage 5A): 29 test files, 279 tests passing (261 from stages 1–4, all retained, + 18 new Stage 5A tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000` (slow database round-trips here exceed the 5 s default). Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code. Changed screens compile in the dev server (HTTP 200, no import-protection errors).
+
+Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
@@ -189,7 +191,7 @@ Regression tests: malformed ledger rows (missing alias, invalid date, unparseabl
 | Requirement | Implementation | Status |
 |---|---|---|
 | Scheduled (23:45 / 03:30) and manual runs; no overlapping runs | `advanceChecks`, unique running index + job dedupe | Implemented · Controlled-tested |
-| Independent read-only baseline equivalent to QR62314 (labelled as such): fees×units, adjustments by own date/provider, received/supplemental write-offs by DateCP, patient payments by PayDate + finalized checks by CheckDate, hidden providers excluded, first completed procedure excl. D9986/D9987, D0120/D0140/D0150/ZCA031–034 daily/MTD counts | `BASELINE_SQL`, `baselineFigures` | Implemented · Controlled-tested |
+| ~~Independent rewritten baseline~~ — replaced in Stage 5A by the original QR62314 (see Stage 5A §1) | — | Superseded |
 | Current / MTD / YTD comparisons incl. provider net production; >0.005 or any count difference = finding; discrepancies preserved | `applicationFigures`, `compareFigures` | Implemented · Controlled-tested (collections and new-patient definition differences reported, not redefined) |
 | Formatted amounts and base64 printable columns | `baselineValue`, `baselineText` | Implemented · Controlled-tested |
 | Copy check inside advertised windows (payments window, payment splits, appointment window, census-wide adjustments when complete); drill-down by record ID; missing / outdated / removed; newer not a finding; examples, timestamps, per-office status | `copyCheckOffice` | Implemented · Controlled-tested |
@@ -217,6 +219,36 @@ Regression tests: next-day cutoff recovery keeps Dec 24's ledger and new-patient
 
 Note: ledger months stored before this change cover only through their fetch day; each is refetched whole at its next regular refresh.
 
+## Stage 5A — remaining differences from the original project
+
+| Requirement | Implementation | Implemented | Controlled-tested | Browser-tested | Live-tested |
+|---|---|---|---|---|---|
+| **1. Original QR62314 report** | | | | | |
+| Original SQL restored byte-for-byte (20,017 bytes, comments included) from the supplied gzip/base64 payload; SHA-256 `cd2fca31…21c3bf` verified before writing; stored as an immutable asset (`.gitattributes`: no line-ending conversion) | `src/server/reports/sql/qr62314.sql` | Yes | Yes (size, checksum, byte-identical bundle) | n/a | No |
+| Dedicated trusted-report path: the guard re-hashes the exact SQL text and accepts only the registered checksum; caller SQL is never accepted there; the generic single-SELECT guard is unchanged and still rejects the script; a modified asset is refused | `TRUSTED_REPORTS`, `assertReadOnlyRequest(…, trusted)`, `OdClient.trustedReport`, `qr62314Sql` | Yes | Yes | n/a | No |
+| Runs through the existing server-side client; 100-row paging | `runQr62314` | Yes | Yes | n/a | No |
+| Executable SQL followed: paysplit `SplitAmt` by `DatePay`; every `claimpayment.CheckAmt` by `CheckDate` (no IsPartial filter); first-completed-procedure new patients with the script's exact D9986/D9987 handling. Application keeps its first-completed-appointment definition; the difference is reported with an explanatory note | asset + `compareFigures` | Yes | Yes | n/a | No |
+| Output parsing: Current/MTD/YTD totals, formatted numbers, percent strings, base64 printable cells; provider columns discovered from the header row (repeated unnamed columns mapped by header text, independent of key names/order); provider Daily/MTD/YTD production and Daily/MTD counts for D0120, D0140, D0150, ZCA031–ZCA034 preserved in the run record | `parseQr62314`, `toBaseline` | Yes | Yes | n/a | No |
+| Comparison: financial differences > 0.005, any patient-count difference; a figure missing on either side is "unavailable", never a match; provider production matched by provider abbreviation via the non-hidden provider directory. Provider code counts are kept but not compared (no application equivalent) | `compareFigures` | Yes | Yes | n/a | No |
+| Timeouts retried up to three times, 30 s apart; failure records the office as "could not run" (run flagged, alert sent), never "matched" | `runQr62314`, `runDataCheck` | Yes | Yes | No | No |
+| Rewritten-baseline execution removed; "original SQL unavailable" label removed; data-check panel shows "vs QR62314" and lists offices whose report could not run | `checks.ts`, `stage4.tsx` | Yes | Yes (logic) | No | n/a |
+| **2. Prior-year coverage** | | | | | |
+| 14 comparison months `shiftMonths(currentPracticeMonth, 1 − i − 12)`, i = 0..13; seven-day freshness, six-hour check interval, manual overrides and immutable saved sheets unchanged; opening a page makes no Open Dental request (background upkeep only) | `priorMonthsNeeded`, `duePriorMonths` | Yes | Yes | n/a | No |
+| **3. Morning schedule** | | | | | |
+| Gross and net production per appointment, operatory and office | `buildSchedule` (`gross`, `opTotals`, `officeGross`) | Yes | Yes | n/a | No |
+| Column header: operatory name + net production (gross shown when different); colour from the operatory's assigned hygienist (hygiene chairs) or dentist, then the column's appointment colour, then neutral. Operatories now read with IsHygiene, ProvDentist, ProvHygienist | `headerColor`, `S4_SQL.operatories` | Yes | Yes | No (PDF text checked, not visually re-inspected) | No |
+| Provider totals: whole appointment to ProvHyg when IsHygiene and ProvHyg > 0, otherwise ProvNum; not split by procedure provider | `buildSchedule` | Yes | Yes | n/a | No |
+| Gross shown in page header, column headers and appointment bodies when different from net; actual read time on each page and in the email | `renderMorningPdf`, `composeMorning` | Yes | Yes | No | No |
+| Broad blockout = no chairs listed or ≥ max(3, ceil(visible operatories / 2)) chairs: drawn across used columns, never creating empty columns | `buildSchedule`, `layoutSchedule` | Yes | Yes | No | No |
+| Kept: source operatory order, overlap lanes, five-minute Pattern units, first name + last initial, statuses 1/2/4, procedure statuses 1/2, unavailable-office pages, skip only when every selected office was read and empty | unchanged | Yes | Yes (existing tests retained) | No | No |
+| `[INCOMPLETE]` at the start of the subject when an office fails; plain-language explanation in the email; technical details only to DATA_ALERT_EMAILS | `composeMorning` | Yes | Yes | n/a | No |
+| **4. Patients dashboard** | | | | | |
+| Assigned providers = distinct primary-provider labels on patients, including "Unassigned"; directory count kept separately as "Active providers" | `buildOfficeReport` | Yes | Yes | No | No |
+| Counts and chart for nonempty Email, WirelessPhone and HmPhone ("Contact details on file"); existing contactability chart kept | `buildOfficeReport`, `PatientsTab` | Yes | Yes | No | No |
+| Cached report format version bumped 2 → 3 (stored views rebuild) | `REPORT_FORMAT_VERSION` | Yes | Yes | n/a | n/a |
+
+Stage 5A tests: `src/server/reports/__tests__/qr62314.test.ts` (10: exact bytes/checksum, executable-SQL facts, modified-asset refusal, trusted vs generic guard, cell parsing, header-discovered provider columns with renamed keys, unavailable vs empty, exact text sent, 3×30 s timeout retries, no retry on refusal); `src/server/stage4/__tests__/stage5a.test.ts` (8: 14-month coverage and cadences, operatory read, gross/net per appointment/operatory/office, appointment-based provider attribution, header colours, broad blockouts, PDF gross/net/read time, patient measures and format version). Updated: the reconciliation integration test now runs the trusted QR62314 path against a test emulation of its SQL (`qrEmulator.ts`) and checks "could not run" after four timeouts; the mixed empty/unreachable morning test checks the `[INCOMPLETE]` subject and plain-language body. The flaky final assertion in the Stage 3 malformed-ledger test now selects the affected month explicitly (it read an unordered first row).
+
 ### Stage 4 tests (controlled)
 
 `src/server/stage4/__tests__/snapshot.test.ts` (16), `ops.test.ts` (13), `delivery.test.ts` (17), `src/services/__tests__/guards4.test.ts` (3): working days and DST; prior-year overrides; totals/averages/projections and zero denominators; sorting and CSV; one-page PDF content; first-completed-appointment counts; scheduled-production discounts, units, estimates and preference; prior-year production; stored-data-only reads; cutoff preparation, retry window, regular-read fallback, saved stability, live override, delayed capture after restart, reclaimed abandoned job; payroll boundaries, freeze wait/stale offices, unique concurrent freezes, ineligible/late captures, missed freezes, comparisons, calendar changes; morning layout, lanes, blockouts, fallback columns, privacy, retry and skip rules; recipients, cadence, retries and duplicate-send prevention; missed-schedule recovery; SnapShot `[DATA INCOMPLETE]` delivery; payroll delivered once per frozen period; reconciliation findings; copy-check classification; overlapping-run prevention.
@@ -238,7 +270,7 @@ Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` an
 - **Live verification** of all Stage 2 and Stage 3 work, including these fixes, is still pending (no credentials).
 - **Screens** were not checked in a browser (no browser in this sandbox).
 - **Stage 4 pending credentials**: Open Dental keys (all Stage 4 queries, including preference names `ReportPandIschedProdSubtractsWO` and `ApptModuleAdjustmentsInProd`, the `schedule`/`scheduleop`/`definition` blockout tables, `IsHiddenReport`, `IsPartial`, `WriteOffEstOverride`) are exercised only against the synthetic Postgres-backed service; MySQL-specific behaviour (e.g. column types returned by ShortQuery, base64 columns) is verified only with synthetic responses. SMTP credentials (`SMTP_*`) and `DATA_ALERT_EMAILS` are not set, so no real email has been sent; deliveries record “Email is not configured” until they are.
-- **QR62314**: the baseline is an independently written equivalent; the original SQL text was not available, so exact parity with Open Dental's report is unverified.
+- **QR62314**: the original report now runs unchanged. Its output shape and the trusted path were exercised against a test emulation of its SQL on Postgres (MySQL is not available here); behaviour against a real Open Dental server — including whether its ShortQuery endpoint accepts this multi-statement script, and the exact names it gives the repeated unnamed columns — is unverified until credentials are supplied.
 - **Copy check scope**: windows advertised by pulls only; deleted-payment splits, roster-scoped procedure/claim-procedure histories, and documents/notes/sheets are not claimed.
 - **Artifact storage**: PDFs are stored as base64 in Postgres rather than platform object storage (not provisioned; sizes are small). Large-scale retention may later move to object storage.
 - **Scheduling** of cutoffs, deliveries, freezes and checks depends on the server process (60 s operations tick) or the external `/api/cron/tick`. If the platform idles the server across a send time, sends and captures happen when it wakes, with the later time recorded.

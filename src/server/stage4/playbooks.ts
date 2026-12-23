@@ -644,7 +644,13 @@ async function composeMorning(
           date,
           deps.report.ledgerMaxPages,
         );
-        results.push({ ...base, ok: true, attempts, schedule });
+        results.push({
+          ...base,
+          ok: true,
+          attempts,
+          schedule,
+          readAt: practiceClock(nowOf(deps), deps.tz).hhmm,
+        });
         break;
       } catch (e) {
         err = (e as Error).message;
@@ -687,13 +693,19 @@ async function composeMorning(
   });
   return {
     message: {
-      subject: `Morning schedule — ${fmtLongDate(date)}${failed.length ? ` (${failed.length} office${failed.length > 1 ? "s" : ""} unavailable)` : ""}`,
+      subject: `${failed.length ? "[INCOMPLETE] " : ""}Morning schedule — ${fmtLongDate(date)}${failed.length ? ` (${failed.length} office${failed.length > 1 ? "s" : ""} unavailable)` : ""}`,
       text: [
         `Appointment book for ${fmtLongDate(date)}, read from Open Dental at send time.`,
         ...results.map(
           (r) =>
-            `  ${r.code}: ${r.ok ? `${r.schedule?.appts.length ?? 0} appointments` : "unavailable — see the PDF page"}`,
+            `  ${r.code}: ${r.ok ? `${r.schedule?.appts.length ?? 0} appointments (read at ${r.readAt ?? "send time"})` : "unavailable — see the PDF page"}`,
         ),
+        ...(failed.length
+          ? [
+              "",
+              `This email is incomplete: we could not read the appointment book for ${failed.map((f) => f.code).join(", ")} from Open Dental this morning, even after trying again. Please check ${failed.length > 1 ? "those schedules" : "that schedule"} in Open Dental directly. Our technical team has been notified.`,
+            ]
+          : []),
       ].join("\n"),
       attachments: [pdfAttachment(`morning-schedule-${date}.pdf`, pdf.bytes)],
     },

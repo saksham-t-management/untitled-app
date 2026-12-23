@@ -31,7 +31,7 @@ import {
   rawProviderDays,
 } from "@/lib/reports/provider";
 
-export const REPORT_FORMAT_VERSION = 2;
+export const REPORT_FORMAT_VERSION = 3;
 
 export type Range = { from: string | null; to: string | null };
 export type Bar = { label: string; value: number };
@@ -77,9 +77,18 @@ export type OfficeReport = {
     medianAge: number | null;
     ageMin: number | null;
     ageMax: number | null;
+    /** Nonempty WirelessPhone (original measure). */
     withMobile: number | null;
+    /** Nonempty Email (original measure). */
     withEmail: number | null;
+    /** Nonempty HmPhone (original measure). */
+    withHomePhone: number | null;
+    /** Distinct primary-provider labels on patients, incl. the unassigned bucket (original measure). */
     providerCount: number | null;
+    /** Non-hidden providers in the directory (additional measure). */
+    activeProviders: number | null;
+    /** Original chart: patients with nonempty Email / WirelessPhone / HmPhone. */
+    contactFields: Bar[];
     ageBands: Bar[];
     providerLoad: Bar[];
     contactability: Bar[];
@@ -343,8 +352,11 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
           : a < 65
             ? "50–64"
             : "65+";
-  const hasMobile = (p: Row) => str(p.WirelessPhone) !== "";
+  const filled = (v: unknown) => str(v).trim() !== "";
+  const hasMobile = (p: Row) => filled(p.WirelessPhone);
   const hasEmail = (p: Row) => /@/.test(str(p.Email));
+  const patProv = (p: Row) =>
+    (intKey(p.PriProv) ?? 0) === 0 ? "Unassigned" : provLabel(p.PriProv);
   const patients: OfficeReport["patients"] = {
     missing: missingOf("patients"),
     count: when(["patients"], () => pats.length),
@@ -352,16 +364,35 @@ export function buildOfficeReport(input: ReportInput): OfficeReport {
     ageMin: ages.length ? Math.min(...ages) : null,
     ageMax: ages.length ? Math.max(...ages) : null,
     withMobile: when(["patients"], () => pats.filter(hasMobile).length),
-    withEmail: when(["patients"], () => pats.filter(hasEmail).length),
-    providerCount: when(
+    withEmail: when(
+      ["patients"],
+      () => pats.filter((p) => filled(p.Email)).length,
+    ),
+    withHomePhone: when(
+      ["patients"],
+      () => pats.filter((p) => filled(p.HmPhone)).length,
+    ),
+    providerCount: when(["patients"], () => new Set(pats.map(patProv)).size),
+    activeProviders: when(
       ["providers"],
       () => providers.filter((p) => !truthy(p.IsHidden)).length,
     ),
+    contactFields: [
+      { label: "Email", value: pats.filter((p) => filled(p.Email)).length },
+      {
+        label: "Wireless phone",
+        value: pats.filter((p) => filled(p.WirelessPhone)).length,
+      },
+      {
+        label: "Home phone",
+        value: pats.filter((p) => filled(p.HmPhone)).length,
+      },
+    ],
     ageBands: ["0–17", "18–34", "35–49", "50–64", "65+"].map((label) => ({
       label,
       value: ages.filter((a) => band(a) === label).length,
     })),
-    providerLoad: countBy(pats, (p) => provLabel(p.PriProv), 15),
+    providerLoad: countBy(pats, patProv, 15),
     contactability: [
       {
         label: "Mobile and email",

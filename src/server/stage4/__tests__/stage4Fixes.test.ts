@@ -31,6 +31,7 @@ import {
   office,
   rs,
   smtpCapture,
+  subjectOf,
   TZ,
 } from "@/server/stage4/__tests__/helpers";
 import {
@@ -45,7 +46,14 @@ describe("morning production counts only procedure statuses 1 and 2", () => {
       ops: [{ id: 1, name: "Op 1", abbr: "OP1" }],
       provs: [{ id: 1, abbr: "DOC", lname: "Smith", hyg: 0 }],
       appts: [
-        { id: 10, op: 1, aptat: "2026-12-23 09:00:00", slots: 6, status: 1 },
+        {
+          id: 10,
+          op: 1,
+          aptat: "2026-12-23 09:00:00",
+          slots: 6,
+          status: 1,
+          prov: 1,
+        },
       ],
       blocks: [],
       procs: [
@@ -61,7 +69,7 @@ describe("morning production counts only procedure statuses 1 and 2", () => {
     expect(s.appts[0].procedures).toEqual(["Exam"]);
     expect(s.officeTotal).toBe(100);
     expect(s.providerTotals).toEqual([
-      { prov: 1, label: "Dr. Smith", production: 100 },
+      { prov: 1, label: "Dr. Smith", production: 100, gross: 100 },
     ]);
     expect(S4_SQL.apptProcs([10])).toMatch(/pl\.ProcStatus IN \(1, 2\)/);
   });
@@ -324,6 +332,13 @@ describe.skipIf(!hasDb)("Stage 4 review regressions", () => {
       (p) => p.type === "application/pdf",
     );
     expect(pdf?.raw.toString("latin1")).toMatch(/Schedule unavailable/);
+    // [INCOMPLETE] leads the subject; the body explains in plain language, details go only to alerts.
+    expect(subjectOf(report?.data ?? "")).toMatch(
+      /^\[INCOMPLETE\] Morning schedule — /,
+    );
+    const body = mimeParts(report?.data ?? "")[0].body;
+    expect(body).toMatch(/could not read the appointment book for DD /);
+    expect(body).not.toMatch(/503|gateway|HTTP|ShortQuery/);
     const alert = sent.find((m) => m.to.includes("alerts@example.test"));
     expect(mimeParts(alert?.data ?? "")[0].body).toMatch(
       /decatur: 2 attempt\(s\)/,

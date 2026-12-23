@@ -1,4 +1,8 @@
-import { assertReadOnlyRequest, SHORT_QUERY_PATH } from "@/server/od/readonly";
+import {
+  assertReadOnlyRequest,
+  SHORT_QUERY_PATH,
+  type TrustedReportId,
+} from "@/server/od/readonly";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -166,9 +170,10 @@ export class OdClient {
     path: string,
     params?: Params,
     body?: unknown,
+    trusted?: TrustedReportId,
   ): Promise<unknown> {
     try {
-      assertReadOnlyRequest(method, path, body);
+      assertReadOnlyRequest(method, path, body, trusted);
     } catch (e) {
       throw new OdError("readonly", (e as Error).message);
     }
@@ -365,6 +370,27 @@ export class OdClient {
     );
     if (!Array.isArray(r))
       throw new OdError("malformed", "ShortQuery did not return rows");
+    return r as Record<string, unknown>[];
+  }
+
+  /**
+   * Run a trusted, checksum-verified report asset (multi-statement original
+   * SQL). The guard re-verifies the exact bytes; caller SQL is never accepted.
+   */
+  async trustedReport(
+    id: TrustedReportId,
+    sql: string,
+    offset = 0,
+  ): Promise<Record<string, unknown>[]> {
+    const r = await this.request(
+      "PUT",
+      SHORT_QUERY_PATH,
+      { Offset: offset },
+      { SqlCommand: sql },
+      id,
+    );
+    if (!Array.isArray(r))
+      throw new OdError("malformed", `${id} did not return rows`);
     return r as Record<string, unknown>[];
   }
 }

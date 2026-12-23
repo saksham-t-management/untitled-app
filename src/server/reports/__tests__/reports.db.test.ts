@@ -807,7 +807,7 @@ describe.skipIf(!hasDb)(
           expect(await snapshot(), name).toEqual(good);
         }
         const m = await t.raw(
-          `SELECT status, fetched_at IS NOT NULL AS has FROM od_ledger_months WHERE office='lv'`,
+          `SELECT status, fetched_at IS NOT NULL AS has FROM od_ledger_months WHERE office='lv' AND month = '2026-12'`,
         );
         expect(m[0]).toMatchObject({ status: "failed", has: true });
       });

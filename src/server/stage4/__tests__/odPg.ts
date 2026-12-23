@@ -8,14 +8,19 @@
 import { neon } from "@neondatabase/serverless";
 import { config } from "dotenv";
 import type { FetchLike } from "@/server/od/client";
-import { validateShortQuery } from "@/server/od/readonly";
+import {
+  sha256Hex,
+  TRUSTED_REPORTS,
+  validateShortQuery,
+} from "@/server/od/readonly";
+import { emulateQr62314 } from "@/server/stage4/__tests__/qrEmulator";
 
 config({ path: ".env.local", quiet: true });
 
 const DDL = `
 CREATE TABLE patient (PatNum bigint PRIMARY KEY, FName text, LName text, PatStatus int DEFAULT 0, DateFirstVisit date);
 CREATE TABLE provider (ProvNum bigint PRIMARY KEY, Abbr text, FName text, LName text, IsSecondary int DEFAULT 0, ProvColor bigint DEFAULT 0, IsHidden int DEFAULT 0, IsHiddenReport int DEFAULT 0, ItemOrder int DEFAULT 0);
-CREATE TABLE operatory (OperatoryNum bigint PRIMARY KEY, OpName text, Abbrev text, ItemOrder int, IsHidden int DEFAULT 0);
+CREATE TABLE operatory (OperatoryNum bigint PRIMARY KEY, OpName text, Abbrev text, ItemOrder int, IsHidden int DEFAULT 0, IsHygiene int DEFAULT 0, ProvDentist bigint DEFAULT 0, ProvHygienist bigint DEFAULT 0);
 CREATE TABLE appointment (AptNum bigint PRIMARY KEY, PatNum bigint, AptStatus int, AptDateTime timestamp, Pattern text DEFAULT 'XXXX', Op bigint DEFAULT 0, ProvNum bigint DEFAULT 0, ProvHyg bigint DEFAULT 0, IsHygiene int DEFAULT 0, ColorOverride bigint DEFAULT 0, ProcDescript text DEFAULT '', IsNewPatient int DEFAULT 0, DateTStamp timestamp DEFAULT '2026-01-01');
 CREATE TABLE procedurecode (CodeNum bigint PRIMARY KEY, ProcCode text, AbbrDesc text, Descript text);
 CREATE TABLE procedurelog (ProcNum bigint PRIMARY KEY, PatNum bigint, AptNum bigint DEFAULT 0, ProvNum bigint DEFAULT 0, ProcDate date, ProcStatus int, ProcFee numeric(12,2) DEFAULT 0, UnitQty int DEFAULT 1, BaseUnits int DEFAULT 0, Discount numeric(12,2) DEFAULT 0, DiscountPlanAmt numeric(12,2) DEFAULT 0, CodeNum bigint DEFAULT 0, DateTStamp timestamp DEFAULT '2026-01-01');
@@ -66,6 +71,7 @@ export async function createOdTenant(label = "od") {
   };
   const log: Array<{ sql: string; offset: number; office: string }> = [];
   let failNext: ((sqlText: string) => Response | undefined) | null = null;
+  let asOf = "2026-12-23"; // the Open Dental server's CURDATE() for QR62314
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
     if (u.pathname.endsWith("/queries/ShortQuery") && init.method === "PUT") {
@@ -76,6 +82,10 @@ export async function createOdTenant(label = "od") {
       log.push({ sql: body.SqlCommand, offset, office: label });
       const injected = failNext?.(body.SqlCommand);
       if (injected) return injected;
+      if (sha256Hex(body.SqlCommand) === TRUSTED_REPORTS.QR62314) {
+        const rows = await emulateQr62314((q) => run(q), asOf);
+        return Response.json(rows.slice(offset, offset + 100));
+      }
       const v = validateShortQuery(body.SqlCommand);
       if (!v.ok) return new Response(v.reason, { status: 400 });
       try {
@@ -112,6 +122,9 @@ export async function createOdTenant(label = "od") {
     log,
     run,
     seed,
+    setAsOf(date: string) {
+      asOf = date;
+    },
     setFail(f: ((sqlText: string) => Response | undefined) | null) {
       failNext = f;
     },

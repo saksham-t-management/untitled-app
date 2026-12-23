@@ -505,23 +505,28 @@ export function DataChecksPanel({ office }: { office?: string }) {
                           className="border-t border-[var(--tm-border)] py-0.5"
                         >
                           {k === "report"
-                            ? `${f.office} · ${f.window} · ${f.measure}${f.provider ? ` (${f.provider})` : ""}: app ${f.app ?? "—"} vs baseline ${f.baseline ?? "—"}${f.note ? ` — ${f.note}` : ""}`
+                            ? `${f.office} · ${f.window} · ${f.measure}${f.provider ? ` (${f.provider})` : ""}: app ${f.app ?? "unavailable"} vs QR62314 ${f.baseline ?? "unavailable"}${f.note ? ` — ${f.note}` : ""}`
                             : `${f.office} · ${f.resource} ${f.day} · ${f.kind} record #${f.id}`}
                         </li>
                       ))}
                     </ul>
                   )}
                   {!office &&
-                    Object.entries(r.offices).some(
-                      ([, o]) => o?.status === "unreachable",
-                    ) && (
-                      <p className="mt-1 text-xs text-red-600">
-                        Unreachable:{" "}
-                        {Object.entries(r.offices)
-                          .filter(([, o]) => o?.status === "unreachable")
-                          .map(([s]) => s)
-                          .join(", ")}
-                      </p>
+                    (["unreachable", "could not run"] as const).map((st) =>
+                      Object.entries(r.offices).some(
+                        ([, o]) => o?.status === st,
+                      ) ? (
+                        <p key={st} className="mt-1 text-xs text-red-600">
+                          {st === "unreachable"
+                            ? "Unreachable"
+                            : "Report could not run"}
+                          :{" "}
+                          {Object.entries(r.offices)
+                            .filter(([, o]) => o?.status === st)
+                            .map(([s]) => s)
+                            .join(", ")}
+                        </p>
+                      ) : null,
                     )}
                   {r.summary?.notCovered && (
                     <p className="mt-1 text-xs text-[var(--tm-muted)]">

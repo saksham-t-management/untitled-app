@@ -1,4 +1,16 @@
 /** Read-only guards for Open Dental requests. */
+import { createHash } from "node:crypto";
+
+/**
+ * Immutable trusted report assets, by SHA-256 of their exact bytes. Only these
+ * may bypass the single-SELECT guard, and only through the trusted-report path.
+ */
+export const TRUSTED_REPORTS = {
+  QR62314: "cd2fca3159834afb6b4499505f4b04425a2c2e8545b1b0620b314f85e521c3bf",
+} as const;
+export type TrustedReportId = keyof typeof TRUSTED_REPORTS;
+export const sha256Hex = (s: string) =>
+  createHash("sha256").update(Buffer.from(s, "utf8")).digest("hex");
 
 const WRITE_WORDS =
   /\b(insert|update|delete|drop|alter|create|truncate|replace|grant|revoke|rename|lock|unlock|call|do|handler|load|set|merge|upsert|execute|exec|prepare|deallocate|commit|rollback|savepoint|begin|start|kill|shutdown|flush|reset|purge|optimize|repair|analyze|install|uninstall|outfile|dumpfile|into)\b/i;
@@ -66,11 +78,24 @@ export function assertReadOnlyRequest(
   method: string,
   path: string,
   body?: unknown,
+  trusted?: TrustedReportId,
 ): void {
   const m = method.toUpperCase();
-  if (m === "GET") return;
+  if (m === "GET" && !trusted) return;
   if (m === "PUT" && path === SHORT_QUERY_PATH) {
     const sqlText = (body as { SqlCommand?: unknown } | undefined)?.SqlCommand;
+    if (trusted) {
+      // Trusted path: the exact immutable asset only, never caller SQL.
+      if (
+        typeof sqlText !== "string" ||
+        !Object.hasOwn(TRUSTED_REPORTS, trusted) ||
+        sha256Hex(sqlText) !== TRUSTED_REPORTS[trusted]
+      )
+        throw new Error(
+          `Read-only violation: ${String(trusted)} does not match its verified report asset`,
+        );
+      return;
+    }
     const v = validateShortQuery(typeof sqlText === "string" ? sqlText : "");
     if (!v.ok) throw new Error(`Read-only violation: ${v.reason}`);
     return;

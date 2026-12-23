@@ -207,10 +207,18 @@ export async function readNewPatientDays(
 
 // ---------- Prior-year production ----------
 
-/** Prior-year months kept fresh: same month last year for this and last month. */
+export const PRIOR_YEAR_MONTHS = 14;
+
+/**
+ * Prior-year comparison months kept fresh, as in the original project:
+ * shiftMonths(currentPracticeMonth, 1 - i - 12) for i = 0..13, i.e. the 14
+ * months from 11 to 24 months before the current practice month.
+ */
 export function priorMonthsNeeded(today: string): string[] {
   const cur = monthOf(today);
-  return [addMonths(cur, -12), addMonths(cur, -13)];
+  return Array.from({ length: PRIOR_YEAR_MONTHS }, (_, i) =>
+    addMonths(cur, 1 - i - 12),
+  );
 }
 
 export function duePriorMonths(

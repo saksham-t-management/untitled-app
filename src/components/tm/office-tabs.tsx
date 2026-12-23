@@ -57,13 +57,24 @@ export function PatientsTab({ r }: { r: S<"patients"> }) {
           value={r.medianAge === null ? "—" : String(r.medianAge)}
           hint={r.ageMin !== null ? `range ${r.ageMin}–${r.ageMax}` : undefined}
         />
-        <Stat label="With mobile" value={count(r.withMobile)} />
         <Stat label="With email" value={count(r.withEmail)} />
-        <Stat label="Active providers" value={count(r.providerCount)} />
+        <Stat label="With wireless phone" value={count(r.withMobile)} />
+        <Stat label="With home phone" value={count(r.withHomePhone)} />
+        <Stat
+          label="Assigned providers"
+          value={count(r.providerCount)}
+          hint="distinct primary providers on patients"
+        />
+        <Stat
+          label="Active providers"
+          value={count(r.activeProviders)}
+          hint="in the provider directory"
+        />
       </StatGrid>
       <Charts>
         <Bars title="Age bands" data={r.ageBands} />
         <Bars title="Primary-provider load" data={r.providerLoad} horizontal />
+        <Bars title="Contact details on file" data={r.contactFields} />
         <Bars title="Contactability" data={r.contactability} horizontal />
         <Bars title="State" data={r.states} />
       </Charts>

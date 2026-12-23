@@ -7,15 +7,10 @@ import {
   validatePlaybook,
 } from "@/lib/stage4/playbooks";
 import { parseStage4Settings } from "@/lib/stage4Settings";
-import {
-  LEDGER_SQL,
-  refreshLedger,
-  storeLedgerMonth,
-} from "@/server/reports/ledger";
+import { refreshLedger, storeLedgerMonth } from "@/server/reports/ledger";
 import { refreshNewPatients } from "@/server/stage4/caches";
 import {
   applicationFigures,
-  BASELINE_SQL,
   baselineFigures,
   baselineValue,
   compareFigures,
@@ -228,16 +223,6 @@ describe("baseline value parsing", () => {
     );
     expect(baselineValue("abc")).toBeNull();
     expect(baselineValue("(12.00")).toBeNull();
-  });
-  it("baseline SQL is independent of the application's ledger SQL", () => {
-    const a = "2026-01-01";
-    const b = "2026-12-23";
-    expect(BASELINE_SQL.gross(a, b)).not.toBe(LEDGER_SQL.production(a, b));
-    expect(BASELINE_SQL.patientPayments(a, b)).toMatch(/FROM payment/);
-    expect(BASELINE_SQL.insuranceChecks(a, b)).toMatch(/IsPartial = 0/);
-    expect(BASELINE_SQL.newPatients(a, b)).toMatch(
-      /NOT IN \('D9986', 'D9987'\)/,
-    );
   });
 });
 
@@ -502,8 +487,8 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
     });
     expect(s.appts.find((a) => a.id === 2)?.production).toBe(45);
     expect(s.providerTotals).toEqual([
-      { prov: 1, label: "Dr. Smith", production: 205 },
-      { prov: 2, label: "Hana Lee", production: 80 },
+      { prov: 1, label: "Dr. Smith", production: 205, gross: 250 },
+      { prov: 2, label: "Hana Lee", production: 80, gross: 80 },
     ]);
     const L = layoutSchedule(s);
     expect(L.columns.map((c) => c.id)).toEqual([1, 3, 4, 99]); // OP2 only has excluded/office-wide items
@@ -809,7 +794,7 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
     });
   });
 
-  it("report reconciliation vs the independent baseline: preserved discrepancies, provider rows, code counts", async () => {
+  it("report reconciliation vs the original QR62314: preserved discrepancies, provider rows, code counts", async () => {
     const t = await createOdTenant("r");
     try {
       await t.seed({
@@ -929,7 +914,7 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
         (_, i) => `2026-${String(i + 1).padStart(2, "0")}`,
       );
       await refreshNewPatients(tdb.db, c, o.slug, months, "2026-12-23", rs);
-      const base = await baselineFigures(c, "2026-12-23", 50);
+      const base = await baselineFigures(c, 50);
       const app = await applicationFigures(
         tdb.db,
         o.slug,
@@ -937,12 +922,13 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
         "2026-12-23",
         d2,
       );
+      // QR62314: collections = paysplits by DatePay + every claim payment by CheckDate (no IsPartial filter).
       expect(base.figures.current).toEqual({
         gross: 200,
         adjustments: -20,
         writeoffs: 15,
         net: 165,
-        collections: 300,
+        collections: 415,
         newPatients: 1,
       });
       expect(app.figures.current).toMatchObject({
@@ -953,26 +939,26 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
         collections: 415,
         newPatients: 1,
       });
+      expect(base.ratios.current).toBe(252);
       expect(base.figures.ytd.newPatients).toBe(2); // D9986-only patient excluded
       expect(app.figures.ytd.newPatients).toBe(1); // first completed appointment
       expect(base.providers.map((p) => p.label)).toEqual(["DOC"]); // hidden provider excluded
-      expect(base.codeCounts.D0120).toEqual({ day: 1, mtd: 1 });
-      expect(base.codeCounts.ZCA031).toEqual({ day: 0, mtd: 1 });
+      expect(base.providers[0].production).toEqual({
+        current: 165,
+        mtd: 225,
+        ytd: 225,
+      });
+      expect(base.codeCounts.DOC.D0120).toEqual({ day: 1, mtd: 1 });
+      expect(base.codeCounts.DOC.ZCA031).toEqual({ day: 0, mtd: 1 });
       const f = compareFigures(o.slug, app, base);
       const key = (x: { window: string; measure: string }) =>
         `${x.window}:${x.measure}`;
       expect(f.map(key).sort()).toEqual(
-        [
-          "current:collections",
-          "mtd:collections",
-          "mtd:newPatients",
-          "ytd:collections",
-          "ytd:newPatients",
-        ].sort(),
+        ["mtd:newPatients", "ytd:newPatients"].sort(),
       );
       expect(
-        f.find((x) => x.window === "current" && x.measure === "collections"),
-      ).toMatchObject({ app: 415, baseline: 300, difference: 115 });
+        f.find((x) => x.window === "mtd" && x.measure === "newPatients"),
+      ).toMatchObject({ app: 1, baseline: 2, difference: -1 });
       // A full run records per-office results and alerts the team.
       const n = cap.messages.length;
       const d3 = {
@@ -982,7 +968,7 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
           .settings,
       };
       const run = await runDataCheck(d3, "report", "manual", "manual:1");
-      expect(run).toMatchObject({ status: "findings", findings: 5 });
+      expect(run).toMatchObject({ status: "findings", findings: 2 });
       expect(
         cap.messages.slice(n).some((m) => m.to.includes("alerts@example.test")),
       ).toBe(true);
@@ -993,12 +979,38 @@ describe.skipIf(!hasDb)("morning schedule, playbooks and data checks", () => {
         )
       )[0];
       expect((row.summary as { label: string }).label).toMatch(
-        /equivalent of QR62314/,
+        /original Open Dental QR62314 report, run unchanged/,
       );
       expect(
         (row.offices as Record<string, { codeCounts: unknown }>)[o.slug]
           .codeCounts,
       ).toBeTruthy();
+      // Report timeouts: retried three times, then "could not run" — never a match.
+      t.setFail((q) =>
+        q.startsWith("/*QR62314")
+          ? new Response("gateway timeout", { status: 504 })
+          : undefined,
+      );
+      const before = t.log.length;
+      const failed = await runDataCheck(d3, "report", "manual", "manual:2");
+      t.setFail(null);
+      expect(
+        t.log.slice(before).filter((l) => l.sql.startsWith("/*QR62314")),
+      ).toHaveLength(4);
+      expect(failed).toMatchObject({ status: "findings", findings: 0 });
+      const frow = (
+        await tdb.raw(`SELECT offices FROM data_check_runs WHERE id = $1`, [
+          (failed as { id: number }).id,
+        ])
+      )[0];
+      expect(
+        (frow.offices as Record<string, { status: string; error: string }>)[
+          o.slug
+        ],
+      ).toMatchObject({
+        status: "could not run",
+        error: expect.stringMatching(/^QR62314 could not run/),
+      });
     } finally {
       await t.drop();
     }
