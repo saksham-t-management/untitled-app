@@ -21,6 +21,8 @@ export type RunnerDeps = {
   sleep?: (ms: number) => Promise<void>;
   workerId: string;
   log?: (msg: string) => void;
+  /** Called after a snapshot is published (queues report upkeep). */
+  onPublished?: (office: string) => Promise<void>;
 };
 
 type State = {
@@ -193,6 +195,8 @@ export async function drain(deps: RunnerDeps, maxJobs = 100) {
           .retention(office.slug, deps.settings.keepGenerations)
           .catch(() => undefined);
         await deps.queue.complete(job.id, deps.workerId, summary);
+        if (res.status === "published")
+          await deps.onPublished?.(office.slug).catch(() => undefined);
       } else {
         await deps.store.markResult(office.slug, {
           ok: false,

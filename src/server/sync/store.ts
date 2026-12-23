@@ -83,14 +83,16 @@ export function createSyncStore(db: Db) {
     /** Findings and failures recorded on a generation (used to carry gaps forward). */
     async meta(gen: number) {
       const r = await db.execute(sql`
-        SELECT findings, failures FROM od_generations WHERE id = ${gen}`);
+        SELECT findings, failures, counts FROM od_generations WHERE id = ${gen}`);
       const row = rowsOf<{
+        counts: Record<string, number> | null;
         findings: schema.SyncFinding[] | null;
         failures: Array<{ resource: string; error: string }> | null;
       }>(r)[0];
       return {
         findings: row?.findings ?? [],
         failures: row?.failures ?? [],
+        counts: row?.counts ?? {},
       };
     },
 
@@ -280,6 +282,7 @@ export function createSyncStore(db: Db) {
       await db.execute(sql`
         DELETE FROM od_generations WHERE office = ${office} AND status IN ('superseded', 'failed')
           AND id NOT IN (SELECT generation_id FROM od_live WHERE office = ${office})
+          AND id NOT IN (SELECT generation_id FROM od_view_cache WHERE office = ${office})
           AND id NOT IN (SELECT id FROM od_generations WHERE office = ${office}
             AND status IN ('superseded', 'failed') ORDER BY id DESC LIMIT ${keep})`);
     },

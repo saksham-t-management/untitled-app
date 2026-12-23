@@ -86,6 +86,8 @@ function makeRun(ctx: EngineCtx, gen: number) {
   const findings: SyncFinding[] = [];
   const failures: Array<{ resource: string; error: string }> = [];
   let verified = false;
+  /** Resources actually retrieved in (or carried into) this generation. */
+  const known = new Set<string>();
 
   /** Sweep one paged resource into the generation; never hides a failed page. */
   async function sweep(
@@ -110,6 +112,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
         const n = await it.next();
         if (n.done) {
           verified = true;
+          known.add(resource);
           await store.recordPull({
             generationId: gen,
             office,
@@ -196,6 +199,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
       const by = await fetchHistory(p, resources, limit);
       await store.replacePatient(gen, office, p, by);
       verified = true;
+      for (const r of resources) known.add(r);
     };
     await pool(
       patNums,
@@ -261,6 +265,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
             { PayNum: payNum },
             100,
           );
+          known.add("paysplits");
           await store.replaceByRef(
             gen,
             office,
@@ -399,6 +404,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
     const lookupFailed: number[] = [];
     const lookup = async (p: number) => {
       const raw = await client.list(OD_PATHS.patient(p));
+      known.add("patients");
       await store.write(
         gen,
         office,
@@ -451,6 +457,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
 
   async function finish(): Promise<"published" | "stale"> {
     const counts = await store.counts(gen);
+    for (const r of known) counts[r] ??= 0;
     const coverage = await store.coverage(gen);
     const complete =
       !findings.some((f) => f.severity !== "info") && failures.length === 0;
@@ -473,6 +480,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
     finish,
     findings,
     failures,
+    known,
     collectAll,
     get verified() {
       return verified;
@@ -638,6 +646,7 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
               ? await ctx.client.list(path)
               : await run.collectAll(path, params, 100);
           await store.write(gen, office, res, prepareRows(res, raw).rows);
+          run.known.add(res);
         } catch (e) {
           if ((e as OdError).kind === "cancelled") throw e;
           if ((e as OdError).kind !== "not_found") sampleFails++;
@@ -731,6 +740,7 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
     // Carry the parent's unresolved gaps forward: retry what can be retried,
     // keep notices that only a full rebuild can clear.
     const parent = await store.meta(live.id);
+    for (const k of Object.keys(parent.counts)) run.known.add(k);
     const origin = (f: SyncFinding) => f.inheritedFrom ?? live.id;
     const retriedDrops: number[] = [];
     let attempted = patients.length;

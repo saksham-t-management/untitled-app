@@ -7,6 +7,8 @@ export type PresetId =
   | "last-90"
   | "ytd"
   | "last-12m"
+  | "today"
+  | "yesterday"
   | "custom";
 
 export const PRESETS: ReadonlyArray<{ id: PresetId; label: string }> = [
@@ -16,6 +18,8 @@ export const PRESETS: ReadonlyArray<{ id: PresetId; label: string }> = [
   { id: "last-90", label: "Last 90 days" },
   { id: "ytd", label: "Year to date" },
   { id: "last-12m", label: "Last 12 months" },
+  { id: "today", label: "Today" },
+  { id: "yesterday", label: "Yesterday" },
   { id: "custom", label: "Custom" },
 ];
 
@@ -60,6 +64,12 @@ export function resolvePreset(
   switch (preset) {
     case "all":
       return { from: null, to: null };
+    case "today":
+      return { from: today, to: today };
+    case "yesterday": {
+      const y = addDays(today, -1);
+      return { from: y, to: y };
+    }
     case "last-month": {
       const first = new Date(Date.UTC(y, m - 2, 1));
       const last = new Date(Date.UTC(y, m - 1, 0));

@@ -1,3 +1,4 @@
+import { REPORT_INT_SETTINGS } from "@/lib/reportSettings";
 import { SYNC_INT_SETTINGS } from "@/lib/syncSettings";
 
 export type ManifestEntry = {
@@ -9,7 +10,7 @@ export type ManifestEntry = {
   feature: string;
   afterChange: string;
   stage1: "used" | "replaced" | "reserved";
-  intro?: "stage1" | "stage2";
+  intro?: "stage1" | "stage2" | "stage3";
 };
 
 const SYNC_PURPOSE: Record<string, string> = {
@@ -340,5 +341,28 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     afterChange: "Restart",
     stage1: "used" as const,
     intro: "stage2" as const,
+  })),
+  {
+    name: "LEDGER_ENABLED",
+    purpose:
+      "Authoritative provider ledger from read-only Open Dental queries (falls back to raw synced data when off or incomplete)",
+    secret: false,
+    default: "true",
+    validation: "true/false",
+    feature: "Reports",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage3",
+  },
+  ...Object.values(REPORT_INT_SETTINGS).map((v) => ({
+    name: v.env,
+    purpose: v.purpose,
+    secret: false,
+    default: String(v.def),
+    validation: `whole number ${v.min}–${v.max}`,
+    feature: "Reports",
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage3" as const,
   })),
 ];

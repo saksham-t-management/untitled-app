@@ -3,7 +3,7 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Awaiting secrets** · **Live-verified** · **Blocked** (platform constraint).
 Nothing is **Live-verified**. No Open Dental credentials have been supplied.
 
-Test run (stage 2 review fixes): 20 test files, 167 tests passing (158 existing + 9 regressions). Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Application tables are never touched.
+Test run (stage 3): 22 test files, 200 tests passing (167 from stages 1–2, all retained, + 33 new). Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Client bundles for every changed page compile in the dev server without import-protection errors. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Application tables are never touched.
 
 ## Stage 1 — foundation
 
@@ -66,17 +66,45 @@ Test run (stage 2 review fixes): 20 test files, 167 tests passing (158 existing 
 
 Regression tests (`src/server/sync/__tests__/sync.test.ts`, `src/server/od/__tests__/client.test.ts`): inactive census patient with an adjustment and no activity; active patient outside the roster with an adjustment; inactive-exclusion marked partial and carried forward; failed reference resource still incomplete after an unrelated incremental, then cleared after repair; dropped patients retried with no changes (kept while failing, cleared on success); interrupted, stalled and cancelled bodies; empty body vs genuine empty array; interrupted census body keeps the previous live snapshot.
 
+## Stage 3 — reports, dashboards, ledger, AR aging
+
+| Area | Requirement | Implementation | Status |
+|---|---|---|---|
+| Aggregation | Deterministic server-side sections from the live generation; dated resources filtered by inclusive practice-calendar dates (12 date fields as specified); census/reference resources whole | `src/lib/reports/build.ts`, `src/server/reports/load.ts` | Implemented · Controlled-tested |
+| Missing vs zero | Resources that failed or were never retrieved are “unavailable” (—), not 0; sync now records retrieved-but-empty resources as 0 in generation counts | `availability()`, engine `known` set | Implemented · Controlled-tested |
+| Views | Precomputed: all-time, last month, 30/90 days, YTD, 12 months, today, yesterday. Rebuilt after publish and practice-day rollover in a background lane separate from sync | `src/server/reports/views.ts`, `tasks.ts`, `worker.ts`, `runtime.reportTick` | Implemented · Controlled-tested |
+| Views | Custom ranges computed on first request from stored rows; cached by office/range/format version; last use tracked; refreshed after new snapshots while used within 3 days; purged after 3 unused days | `serveView`, `viewUpkeep` | Implemented · Controlled-tested |
+| Views | Previous view served while a replacement builds; each view keeps the generation it was built from; database refuses moving a view to an older generation; retention keeps generations still referenced by views | migration `0004_view_cache_guard`, `store.retention` | Implemented · Controlled-tested |
+| Metadata | Source, view generation vs live generation, last fetched, built time, coverage, findings, inherited findings, failed and missing resources, fresh/stale/building/error, a notice that observed dates do not prove complete history | `ReportMeta` | Implemented · Controlled-tested |
+| Financial cards | Completed production / plan value as SUM(ProcFee − Discount); acceptance; average fee; zero denominators → unavailable | `financial` section | Implemented · Controlled-tested |
+| Provider report | 9 columns, signed adjustments by own provider, −WriteOff and InsPayAmt on received/supplemental claimprocs, splits by UnearnedType, No Provider first, visible then hidden, inactive omitted, cents rounding, period totals authoritative | `src/lib/reports/provider.ts` | Implemented · Controlled-tested (850 / 375 / 725 example vs 975 card) |
+| Ledger cache | ShortQuery definitions (ProcStatus=2, ProcFee×(UnitQty+BaseUnits), AdjAmt, Status IN (1,4) −WriteOff / InsPayAmt, SplitAmt by UnearnedType, CheckAmt by CheckDate); per office/month; explicit 100-row paging with page cap → truncated; 504 → split down to single days; refusals not split and stop the run; failed refresh keeps the last complete month | `src/server/reports/ledger.ts`, tables `od_ledger_*` | Implemented · Controlled-tested · Awaiting secrets |
+| Ledger cadence | Current month 15 min, previous 2 h, older 24 h; retain January of previous year → current month | `dueMonths`, `retainedMonths` | Implemented · Controlled-tested |
+| Ledger use | Provider report uses the ledger only when every month in range has a complete fetch; otherwise raw fallback (gross ProcFee) with reason, adjustment-coverage and payment-window warnings; practice collections (splits + insurance checks) shown separately from Total Income | `providerReportFor` | Implemented · Controlled-tested |
+| Daily | Daily provider rows and days worked (dates with production) for bounded ranges ≤ 92 days | | Implemented · Controlled-tested |
+| AR aging | reports/Aging, DateAsOf, Limit 1000 / Offset +1000; every page must succeed; empty after nonempty = error; last complete report kept with failure shown; buckets and patient portion = sum of four buckets; monthly trend upsert; checked at boot, after office pulls, every 6 h; refresh when > 20 h old; manual Refresh AR queues and returns | `src/server/reports/ar.ts`, `od_ar_aging`, `od_ar_trend` | Implemented · Controlled-tested · Awaiting secrets |
+| Dashboards | Nine tabs with IDs/order/visibility preserved; FEATURE_EXTENDED_TABS=false removes the six extended sections from UI and API responses; patient rows show numbers, never names; Planned excluded from booked panels; documents are metadata only | `src/components/tm/office-tabs.tsx`, `filterSections` | Implemented · Controlled-tested (logic). Visual review not possible here. |
+| Finance | One row per paysplit grouped by payment-type label; carrier via ProcNum → claimproc (received preferred) → plan → carrier, blank when unresolved; payments without splits kept as identified fallback rows (separately labelled when the split lookup failed); subtotals, grand total, sort by section/date/check # | `src/lib/reports/finance.ts` | Implemented · Controlled-tested |
+| Exports | Finance and provider CSV: RFC 4180 escaping, formula-injection guard, column order, selection, subtotals/totals at cents | `src/lib/reports/csv.ts` | Implemented · Controlled-tested |
+| Overview | Reporting/configured/pending/failed counts; additive totals only (a missing office value makes the group total unavailable rather than partial); group acceptance from summed amounts; per-office table with click-through; production-by-office chart | `sumOverview`, `src/routes/_protected/index.tsx` | Implemented · Controlled-tested (logic) |
+| API | `GET /api/snapshot?location=&from=&to=` (or `&preset=`) adds meta + sections while keeping status/generation/pulls; `GET /api/overview?from=&to=` adds `report`; `GET /api/ar-aging?location=&refresh=1`; `/api/sync` unchanged; Refresh still only queues | `src/services/api.ts` | Implemented · Controlled-tested (401 signed out) |
+| No external calls | Page reads use stored rows and caches only | test counts fake Open Dental requests before/after reads | Controlled-tested |
+| Settings | `LEDGER_ENABLED`, `LEDGER_CURRENT_MONTH_MINUTES`, `LEDGER_PREVIOUS_MONTH_MINUTES`, `LEDGER_OLDER_MONTH_HOURS`, `LEDGER_RETAIN_YEARS`, `LEDGER_MAX_PAGES`, `AR_REFRESH_HOURS`, `AR_CHECK_HOURS` in manifest and `.env.example` | `src/lib/reportSettings.ts` | Implemented |
+
 ## Known limitations
 - **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and falls back to a full rebuild.
 - **Deleted appointments, claims and payments** are not detectable through modified-since filters. They disappear at the next full rebuild (every 24 h by default). Deleted procedures, adjustments and claim procedures are handled by replacing the affected patients' histories.
 - **Scheduling** depends on the server process plus the optional external tick. With no external scheduler, pulls stop while the platform keeps the server idle, and resume at the next request or restart.
 - **Incremental storage** copies the parent snapshot inside the database every hour. This is correct and atomic, but costs storage write time on large practices. Old generations are pruned (`SYNC_KEEP_GENERATIONS`).
 - **Adjustment scan cost**: one adjustments request per census patient on every full rebuild (Open Dental requires PatNum). Large practices will see longer full rebuilds; concurrency stays at most 4 per office.
-- **Live verification** of all Stage 2 work, including these fixes, is still pending (no credentials).
+- **Stage 3 field names** (e.g. `payType`, `confirmed`, `docCategory`, `ItemOrder`, `UnearnedType`, claim/plan fields, the Aging report columns) and the ShortQuery SQL follow Open Dental documentation and are exercised only against synthetic data.
+- **Raw-data reports** are bounded by what sync stores: procedure/claim histories cover the recent-activity roster, payments/splits the payment window, documents/notes/sheets a patient sample. Warnings say so; the ledger is the authoritative provider source once fetched.
+- **Views load a generation's rows into server memory** for all-time ranges. Fine for typical practices; very large practices may need database-side aggregation later.
+- **Live verification** of all Stage 2 and Stage 3 work, including these fixes, is still pending (no credentials).
 - **Screens** were not checked in a browser (no browser in this sandbox).
 
 ## Not built yet (later stages, not claimed)
-Financial and other report calculations, charts, CSV/PDF, Daily SnapShot, payroll, playbooks and SMTP sending, Microsoft 365 inboxes, AI assistant.
+PDF exports, Daily SnapShot, payroll freezes, playbooks and SMTP sending, Microsoft 365 inboxes, AI assistant.
 
 ## Configuration you need to add (then restart)
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).

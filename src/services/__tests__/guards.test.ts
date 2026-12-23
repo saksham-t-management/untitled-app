@@ -23,6 +23,7 @@ describe("entry-point guards", () => {
       "handleSnapshot",
       "handleOverview",
       "handleHealth",
+      "handleArAging",
     ]) {
       const body = src
         .slice(src.indexOf(`export const ${name}`))

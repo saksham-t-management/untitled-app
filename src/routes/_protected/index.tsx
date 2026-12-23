@@ -4,7 +4,28 @@ import {
   Navigate,
   useNavigate,
 } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Bars,
+  count,
+  money,
+  percent,
+  rangeParams,
+  Stat,
+  StatGrid,
+} from "@/components/tm/report-ui";
+import { Pill, type RangeSearch } from "@/components/tm/shell";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { OfficeSyncStatus } from "@/lib/syncTypes";
+import { getOverviewReport } from "@/services/appService";
 import {
   fmtTime,
   Panel,
@@ -14,7 +35,6 @@ import {
   useSyncStatus,
   validateRangeSearch,
 } from "@/components/tm/shell";
-import { REPORTING_OFFICES } from "@/lib/offices";
 
 export const Route = createFileRoute("/_protected/")({
   validateSearch: validateRangeSearch,
@@ -59,63 +79,189 @@ function HomePage() {
           </p>
         </Panel>
       )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
-        {offices.map((o) => {
-          const ref = REPORTING_OFFICES.find((r) => r.slug === o.slug);
-          const s = sync.data?.offices.find((x) => x.slug === o.slug) ?? o.sync;
-          return (
-            <Link
-              key={o.slug}
-              to="/office/$slug"
-              params={{ slug: o.slug }}
-              search={search}
-            >
-              <Panel className="h-full hover:border-[var(--tm-brand)]">
-                <p className="font-semibold">{o.name}</p>
-                <p className="mb-2 font-mono text-xs text-[var(--tm-muted)]">
-                  {o.slug}
-                  {ref ? ` · ${ref.code}` : ""}
-                </p>
-                {s ? (
-                  <SyncPills s={s} />
-                ) : (
-                  <span className="text-xs text-[var(--tm-muted)]">
-                    Status unavailable
-                  </span>
-                )}
-                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-[var(--tm-muted)]">
-                  {o.error ? (
-                    <dd className="col-span-2 text-red-600">{o.error}</dd>
-                  ) : o.status === "pending" ? (
-                    <dd className="col-span-2">
-                      Awaiting Open Dental keys; not fetched.
-                    </dd>
-                  ) : (
-                    <>
-                      <dt>Last success</dt>
-                      <dd className="font-mono">{fmtTime(s?.lastSuccessAt)}</dd>
-                      <dt>Next due</dt>
-                      <dd className="font-mono">{fmtTime(s?.nextDue)}</dd>
-                      {s?.lastError && (
-                        <dd
-                          className="col-span-2 truncate text-red-600"
-                          title={s.lastError}
-                        >
-                          {s.lastError}
-                        </dd>
-                      )}
-                    </>
-                  )}
-                </dl>
-              </Panel>
-            </Link>
-          );
-        })}
-      </div>
-      <p className="mt-4 text-xs text-[var(--tm-muted)]">
-        Group totals and charts arrive with the reporting stage; nothing is
-        shown until reports are calculated from synced data.
-      </p>
+      {offices.length > 0 && (
+        <GroupOverview search={search} statuses={sync.data?.offices ?? []} />
+      )}
     </TmShell>
+  );
+}
+
+function GroupOverview({
+  search,
+  statuses,
+}: {
+  search: RangeSearch;
+  statuses: OfficeSyncStatus[];
+}) {
+  const params = rangeParams(search);
+  const sig = statuses.map((s) => s.snapshot?.generationId ?? "").join(",");
+  const q = useQuery({
+    queryKey: ["overview-report", params, sig],
+    queryFn: () => getOverviewReport({ data: params }),
+  });
+  if (q.isLoading) return <Skeleton className="h-72 w-full" />;
+  if (q.error || !q.data)
+    return (
+      <Panel>
+        <p className="text-red-600">
+          Could not load the group overview: {(q.error as Error)?.message}
+        </p>
+      </Panel>
+    );
+  const { counts, totals, offices } = q.data;
+  const statusOf = (slug: string) => statuses.find((s) => s.slug === slug);
+  return (
+    <>
+      <StatGrid>
+        <Stat
+          label="Reporting offices"
+          value={`${counts.reporting} / ${counts.configured}`}
+          hint="with a published snapshot / configured"
+        />
+        <Stat
+          label="Pending offices"
+          value={count(counts.pending)}
+          hint="awaiting keys"
+        />
+        <Stat label="Failed offices" value={count(counts.failed)} />
+        <Stat label="Patients" value={count(totals.patients)} />
+        <Stat label="Booked appointments" value={count(totals.booked)} />
+        <Stat label="Claims" value={count(totals.claims)} />
+        <Stat
+          label="Completed production"
+          value={money(totals.completedProduction)}
+          hint="fee minus discount"
+        />
+        <Stat label="Treatment-plan value" value={money(totals.plannedValue)} />
+        <Stat
+          label="Group acceptance"
+          value={percent(totals.acceptancePct)}
+          hint="from summed amounts"
+        />
+        <Stat
+          label="Outstanding est. insurance"
+          value={money(totals.outstandingEstimate)}
+          hint="claims not yet received"
+        />
+      </StatGrid>
+      {totals.incompleteOffices.length > 0 && (
+        <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          Some offices lack source data for a measure (
+          {totals.incompleteOffices.join(", ")}); group totals for that measure
+          show “—” rather than a partial sum.
+        </p>
+      )}
+      <div className="mb-3 grid gap-3 lg:grid-cols-[2fr_1fr]">
+        <Panel title="Offices">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {[
+                  "Office",
+                  "Status",
+                  "Patients",
+                  "Booked",
+                  "Production",
+                  "Planned",
+                  "Acceptance",
+                  "Claims",
+                  "Snapshot",
+                  "Notes",
+                ].map((h) => (
+                  <TableHead key={h} className="text-xs">
+                    {h}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {offices.map((o) => {
+                const st = statusOf(o.slug);
+                return (
+                  <TableRow key={o.slug}>
+                    <TableCell className="text-[13px]">
+                      <Link
+                        to="/office/$slug"
+                        params={{ slug: o.slug }}
+                        search={search}
+                        className="font-medium text-[var(--tm-brand)] hover:underline"
+                      >
+                        {o.name}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{st ? <SyncPills s={st} /> : null}</TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {count(o.patients)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {count(o.booked)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {money(o.completedProduction)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {money(o.plannedValue)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {percent(o.acceptancePct)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-[13px]">
+                      {count(o.claims)}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {o.reporting
+                        ? `#${o.generationId} · ${fmtTime(o.publishedAt)}`
+                        : "none"}
+                    </TableCell>
+                    <TableCell className="max-w-64 text-xs">
+                      {o.error ? (
+                        <span className="text-red-600">{o.error}</span>
+                      ) : st?.lastError ? (
+                        <span className="text-red-600">{st.lastError}</span>
+                      ) : o.warnings.length ? (
+                        <span title={o.warnings.join("\n")}>
+                          <Pill tone="warn">{o.warnings.length} warnings</Pill>
+                        </span>
+                      ) : o.reporting ? (
+                        ""
+                      ) : (
+                        <span className="text-[var(--tm-muted)]">
+                          No snapshot yet
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {offices.length === 0 && (
+                <TableRow>
+                  <TableCell
+                    colSpan={10}
+                    className="text-center text-xs text-[var(--tm-muted)]"
+                  >
+                    No configured offices have keys yet.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </Panel>
+        <Bars
+          title="Completed production by office"
+          currency
+          horizontal
+          data={offices
+            .filter((o) => o.completedProduction !== null)
+            .map((o) => ({
+              label: o.name,
+              value: o.completedProduction as number,
+            }))}
+        />
+      </div>
+      <p className="text-xs text-[var(--tm-muted)]">
+        Only additive measures are summed. Medians, rosters and providers are
+        never combined across offices.
+      </p>
+    </>
   );
 }

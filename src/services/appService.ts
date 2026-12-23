@@ -104,3 +104,90 @@ export const getSnapshotDetail = createServerFn({ method: "GET" })
     const { snapshotDetail } = await import("@/server/sync/status");
     return snapshotDetail(office);
   });
+
+type RangeInput = { preset?: string; from?: string; to?: string };
+const rangeUrl = (r: RangeInput) => {
+  const u = new URL("http://local/");
+  for (const k of ["preset", "from", "to"] as const)
+    if (typeof r?.[k] === "string" && r[k])
+      u.searchParams.set(k, r[k] as string);
+  return u;
+};
+
+/** Office dashboards: stored rows and caches only (never waits on Open Dental). */
+export const getOfficeReport = createServerFn({ method: "GET" })
+  .inputValidator((input: RangeInput & { office: string }) => ({
+    office: String(input?.office ?? ""),
+    preset: input?.preset,
+    from: input?.from,
+    to: input?.to,
+  }))
+  .handler(async ({ data }) => {
+    const { requireAppAccess } = await import("@/server/protectedServerFn");
+    await requireAppAccess("read");
+    const { requireViewer, getConfig } = await import("@/server/core");
+    await requireViewer();
+    if (!getConfig().offices.offices.some((o) => o.slug === data.office))
+      throw new Error("Unknown location");
+    const { reportContext } = await import("@/services/api");
+    const ctx = await reportContext(rangeUrl(data));
+    if ("error" in ctx.req) throw new Error(ctx.req.error);
+    const { officeReport } = await import("@/server/reports/serve");
+    return officeReport(ctx.deps.db, {
+      office: data.office,
+      req: ctx.req,
+      today: ctx.today,
+      extended: ctx.extended,
+      settings: ctx.deps.report,
+      tasks: ctx.deps.tasks,
+    });
+  });
+
+export const getOverviewReport = createServerFn({ method: "GET" })
+  .inputValidator((input: RangeInput) => ({
+    preset: input?.preset,
+    from: input?.from,
+    to: input?.to,
+  }))
+  .handler(async ({ data }) => {
+    const { requireAppAccess } = await import("@/server/protectedServerFn");
+    await requireAppAccess("read");
+    const { requireViewer } = await import("@/server/core");
+    await requireViewer();
+    const { reportContext, overviewPayload } = await import("@/services/api");
+    const ctx = await reportContext(rangeUrl(data));
+    if ("error" in ctx.req) throw new Error(ctx.req.error);
+    const { collectStatuses } = await import("@/server/sync/status");
+    return overviewPayload(await collectStatuses(), ctx);
+  });
+
+/** Queue an AR aging refresh and return immediately. */
+export const refreshArAging = createServerFn({ method: "POST" })
+  .inputValidator((office: string) => String(office))
+  .handler(async ({ data: office }) => {
+    const { requireAppAccess } = await import("@/server/protectedServerFn");
+    await requireAppAccess("write");
+    const { requireViewer, audit } = await import("@/server/core");
+    const { viewer, headers } = await requireViewer();
+    const { getReportDeps, kickReports } = await import(
+      "@/server/sync/runtime"
+    );
+    const deps = await getReportDeps();
+    const o = deps.offices.find((x) => x.slug === office);
+    if (!o) throw new Error("Unknown location");
+    if (o.status !== "configured")
+      return { queued: false, reason: "Office is not configured" };
+    await deps.tasks.enqueue(
+      "ar",
+      office,
+      { force: true, reason: "manual" },
+      0,
+    );
+    kickReports();
+    await audit("ar_refresh", {
+      email: viewer.ok ? viewer.email : null,
+      headers,
+      detail: { office },
+    });
+    return { queued: true };
+  });

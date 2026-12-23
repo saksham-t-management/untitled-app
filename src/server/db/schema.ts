@@ -6,6 +6,7 @@ import type { SyncFinding } from "@/lib/syncTypes";
 import {
   bigint,
   boolean,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -162,6 +163,13 @@ export const odViewCache = pgTable(
     builtAt: timestamp("built_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    /** Practice calendar day the view's relative range was resolved on. */
+    practiceDay: text("practice_day"),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    error: text("error"),
+    errorAt: timestamp("error_at", { withTimezone: true }),
   },
   (t) => [
     primaryKey({
@@ -270,3 +278,79 @@ export const odSyncState = pgTable("od_sync_state", {
     .notNull()
     .defaultNow(),
 });
+
+/** Authoritative daily/provider ledger from read-only ShortQuery (by office, day, provider). */
+export const odLedgerDaily = pgTable(
+  "od_ledger_daily",
+  {
+    office: text("office").notNull(),
+    month: text("month").notNull(),
+    day: text("day").notNull(),
+    provNum: integer("prov_num").notNull(),
+    production: doublePrecision("production").notNull().default(0),
+    adjustments: doublePrecision("adjustments").notNull().default(0),
+    writeoff: doublePrecision("writeoff").notNull().default(0),
+    insIncome: doublePrecision("ins_income").notNull().default(0),
+    ptIncome: doublePrecision("pt_income").notNull().default(0),
+    unearned: doublePrecision("unearned").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.office, t.day, t.provNum] }),
+    index("od_ledger_daily_month_idx").on(t.office, t.month),
+  ],
+);
+
+/** Insurance checks (claimpayment.CheckAmt) by CheckDate. */
+export const odLedgerChecks = pgTable(
+  "od_ledger_checks",
+  {
+    office: text("office").notNull(),
+    month: text("month").notNull(),
+    day: text("day").notNull(),
+    amount: doublePrecision("amount").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.day] })],
+);
+
+/** One row per office and calendar month: refresh status of the ledger cache. */
+export const odLedgerMonths = pgTable(
+  "od_ledger_months",
+  {
+    office: text("office").notNull(),
+    month: text("month").notNull(),
+    status: text("status")
+      .$type<"ok" | "failed" | "truncated">()
+      .notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }),
+    attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
+    error: text("error"),
+    rows: integer("rows").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.month] })],
+);
+
+/** Last complete AR aging report per office. */
+export const odArAging = pgTable("od_ar_aging", {
+  office: text("office").primaryKey(),
+  totals: jsonb("totals"),
+  asOf: text("as_of"),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }),
+  patientCount: integer("patient_count"),
+  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+});
+
+/** One upserted AR trend entry per office and calendar month. */
+export const odArTrend = pgTable(
+  "od_ar_trend",
+  {
+    office: text("office").notNull(),
+    month: text("month").notNull(),
+    asOf: text("as_of").notNull(),
+    totals: jsonb("totals").notNull(),
+    patientCount: integer("patient_count").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.month] })],
+);

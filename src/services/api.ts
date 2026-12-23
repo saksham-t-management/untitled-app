@@ -89,6 +89,31 @@ const dbFailure = (e: unknown) => {
   });
 };
 
+/** Shared context for report reads (stored rows / caches only). */
+export const reportContext = createServerOnlyFn(async (url: URL) => {
+  const { getReportDeps } = await import("@/server/sync/runtime");
+  const { getConfig } = await import("@/server/core");
+  const { parseRangeRequest } = await import("@/lib/reports/ranges");
+  const { practiceToday } = await import("@/lib/dates");
+  const deps = await getReportDeps();
+  const now = new Date();
+  const req = parseRangeRequest(
+    {
+      preset: url.searchParams.get("preset"),
+      from: url.searchParams.get("from"),
+      to: url.searchParams.get("to"),
+    },
+    now,
+    deps.tz,
+  );
+  return {
+    deps,
+    req,
+    today: practiceToday(now, deps.tz),
+    extended: getConfig().report.featureExtendedTabs,
+  };
+});
+
 const wantsRefresh = (url: URL) =>
   /^(1|true|yes)$/i.test(url.searchParams.get("refresh") ?? "");
 
@@ -155,7 +180,18 @@ export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
         refresh,
       });
     }
-    return json(200, { status: current, ...detail, refresh });
+    const ctx = await reportContext(url);
+    if ("error" in ctx.req) return json(400, { error: ctx.req.error });
+    const { officeReport } = await import("@/server/reports/serve");
+    const report = await officeReport(ctx.deps.db, {
+      office: slug,
+      req: ctx.req,
+      today: ctx.today,
+      extended: ctx.extended,
+      settings: ctx.deps.report,
+      tasks: ctx.deps.tasks,
+    });
+    return json(200, { status: current, ...detail, ...report, refresh });
   } catch (e) {
     return dbFailure(e);
   }
@@ -179,7 +215,11 @@ export const handleOverview = createServerOnlyFn(async (request: Request) => {
       });
     }
     const offices = await collectStatuses();
+    const ctx = await reportContext(url);
+    if ("error" in ctx.req) return json(400, { error: ctx.req.error });
+    const report = await overviewPayload(offices, ctx);
     return json(200, {
+      report,
       offices: offices.map(({ snapshot, ...s }) => ({
         ...s,
         snapshot: snapshot
@@ -192,6 +232,89 @@ export const handleOverview = createServerOnlyFn(async (request: Request) => {
             }
           : null,
       })),
+      refresh,
+    });
+  } catch (e) {
+    return dbFailure(e);
+  }
+});
+
+export const overviewPayload = createServerOnlyFn(
+  async (
+    offices: Awaited<
+      ReturnType<typeof import("@/server/sync/status").collectStatuses>
+    >,
+    ctx: Awaited<ReturnType<typeof reportContext>>,
+  ) => {
+    const { overviewOffice, sumOverview } = await import(
+      "@/server/reports/serve"
+    );
+    const req = ctx.req as import("@/lib/reports/ranges").RangeRequest;
+    const rows = await Promise.all(
+      offices
+        .filter((o) => o.keys === "configured")
+        .map((o) =>
+          overviewOffice(ctx.deps.db, o.slug, req, ctx.today, ctx.deps.tasks),
+        ),
+    );
+    const byName = new Map(offices.map((o) => [o.slug, o]));
+    return {
+      range: req.range,
+      counts: {
+        configured: offices.filter((o) => o.keys === "configured").length,
+        pending: offices.filter((o) => o.keys === "pending").length,
+        reporting: rows.filter((r) => r.reporting).length,
+        failed: offices.filter(
+          (o) => o.keys === "error" || o.health === "failed",
+        ).length,
+      },
+      totals: sumOverview(rows),
+      offices: rows.map((r) => ({
+        ...r,
+        name: byName.get(r.slug)?.name ?? r.slug,
+      })),
+    };
+  },
+);
+
+export const handleArAging = createServerOnlyFn(async (request: Request) => {
+  const { resolveViewer, audit } = await import("@/server/core");
+  const v = await resolveViewer(request.headers);
+  if (!v.ok) return json(v.status, { error: v.error });
+  const url = new URL(request.url);
+  const slug = url.searchParams.get("location");
+  if (!slug) return json(400, { error: "location is required" });
+  const { getReportDeps, kickReports } = await import("@/server/sync/runtime");
+  try {
+    const deps = await getReportDeps();
+    const office = deps.offices.find((o) => o.slug === slug);
+    if (!office) return json(404, { error: "Unknown location" });
+    let refresh: { queued: boolean; reason?: string } | null = null;
+    if (wantsRefresh(url)) {
+      if (office.status !== "configured")
+        refresh = { queued: false, reason: "Office is not configured" };
+      else {
+        await deps.tasks.enqueue(
+          "ar",
+          slug,
+          { force: true, reason: "manual" },
+          0,
+        );
+        kickReports();
+        refresh = { queued: true };
+        await audit("ar_refresh", {
+          email: v.email,
+          headers: request.headers,
+          detail: { office: slug },
+        });
+      }
+    }
+    const { readAr } = await import("@/server/reports/ar");
+    const active = await deps.tasks.active(slug);
+    return json(200, {
+      office: slug,
+      arAging: await readAr(deps.db, slug),
+      queued: active.some((t) => t.kind === "ar"),
       refresh,
     });
   } catch (e) {

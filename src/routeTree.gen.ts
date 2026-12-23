@@ -15,6 +15,7 @@ import { Route as IframeAuthRouteImport } from './routes/iframe-auth'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ProtectedIndexRouteImport } from './routes/_protected/index'
 import { Route as ProtectedSettingsRouteImport } from './routes/_protected/settings'
+import { Route as ApiArAgingRouteImport } from './routes/api.ar-aging'
 import { Route as ApiLocationsRouteImport } from './routes/api.locations'
 import { Route as ApiMeRouteImport } from './routes/api.me'
 import { Route as ApiOverviewRouteImport } from './routes/api.overview'
@@ -53,6 +54,11 @@ const ProtectedSettingsRoute = ProtectedSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => ProtectedRoute,
+} as any)
+const ApiArAgingRoute = ApiArAgingRouteImport.update({
+  id: '/api/ar-aging',
+  path: '/api/ar-aging',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLocationsRoute = ApiLocationsRouteImport.update({
   id: '/api/locations',
@@ -106,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
   '/settings': typeof ProtectedSettingsRoute
+  '/api/ar-aging': typeof ApiArAgingRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
@@ -121,6 +128,7 @@ export interface FileRoutesByTo {
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
   '/settings': typeof ProtectedSettingsRoute
+  '/api/ar-aging': typeof ApiArAgingRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
@@ -139,6 +147,7 @@ export interface FileRoutesById {
   '/iframe-auth': typeof IframeAuthRoute
   '/sign-in': typeof SignInRoute
   '/_protected/settings': typeof ProtectedSettingsRoute
+  '/api/ar-aging': typeof ApiArAgingRoute
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
   '/api/overview': typeof ApiOverviewRoute
@@ -158,6 +167,7 @@ export interface FileRouteTypes {
     | '/iframe-auth'
     | '/sign-in'
     | '/settings'
+    | '/api/ar-aging'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
@@ -173,6 +183,7 @@ export interface FileRouteTypes {
     | '/iframe-auth'
     | '/sign-in'
     | '/settings'
+    | '/api/ar-aging'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
@@ -190,6 +201,7 @@ export interface FileRouteTypes {
     | '/iframe-auth'
     | '/sign-in'
     | '/_protected/settings'
+    | '/api/ar-aging'
     | '/api/locations'
     | '/api/me'
     | '/api/overview'
@@ -207,6 +219,7 @@ export interface RootRouteChildren {
   HealthzRoute: typeof HealthzRoute
   IframeAuthRoute: typeof IframeAuthRoute
   SignInRoute: typeof SignInRoute
+  ApiArAgingRoute: typeof ApiArAgingRoute
   ApiLocationsRoute: typeof ApiLocationsRoute
   ApiMeRoute: typeof ApiMeRoute
   ApiOverviewRoute: typeof ApiOverviewRoute
@@ -260,6 +273,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof ProtectedSettingsRouteImport
       parentRoute: typeof ProtectedRoute
+    }
+    '/api/ar-aging': {
+      id: '/api/ar-aging'
+      path: '/api/ar-aging'
+      fullPath: '/api/ar-aging'
+      preLoaderRoute: typeof ApiArAgingRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/locations': {
       id: '/api/locations'
@@ -348,6 +368,7 @@ const rootRouteChildren: RootRouteChildren = {
   HealthzRoute: HealthzRoute,
   IframeAuthRoute: IframeAuthRoute,
   SignInRoute: SignInRoute,
+  ApiArAgingRoute: ApiArAgingRoute,
   ApiLocationsRoute: ApiLocationsRoute,
   ApiMeRoute: ApiMeRoute,
   ApiOverviewRoute: ApiOverviewRoute,

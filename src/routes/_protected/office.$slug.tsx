@@ -15,7 +15,20 @@ import {
 import { RESOURCES } from "@/lib/resources";
 import { visibleTabs } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
-import { getSnapshotDetail } from "@/services/appService";
+import { getOfficeReport, getSnapshotDetail } from "@/services/appService";
+import {
+  AdminTab,
+  ClinicalTab,
+  CommsTab,
+  FinanceTab,
+  FinancialTab,
+  InsuranceTab,
+  PatientsTab,
+  ProviderTab,
+  type Report,
+  SchedulingTab,
+} from "@/components/tm/office-tabs";
+import { rangeParams, StatePill } from "@/components/tm/report-ui";
 
 type OfficeSearch = RangeSearch & { tab?: string };
 
@@ -40,6 +53,21 @@ function OfficePage() {
     queryKey: ["snapshot-detail", slug],
     queryFn: () => getSnapshotDetail({ data: slug }),
     enabled: !!office,
+  });
+  const params = rangeParams(search);
+  const report = useQuery({
+    queryKey: [
+      "office-report",
+      slug,
+      params,
+      s?.snapshot?.generationId ?? null,
+    ],
+    queryFn: () => getOfficeReport({ data: { office: slug, ...params } }),
+    enabled: !!office && office.status === "configured",
+    refetchInterval: (q) =>
+      q.state.data?.meta.state === "building" || q.state.data?.meta.building
+        ? 5000
+        : false,
   });
   const tabs = visibleTabs(data?.locations?.featureExtendedTabs ?? false);
   const tab =
@@ -100,12 +128,19 @@ function OfficePage() {
               {office.error}
             </p>
           )}
-          <Panel title={tab.label}>
-            <p className="text-[var(--tm-muted)]">
-              This tab's reports are built in a later stage. No figures are
-              shown until they are calculated from synced Open Dental data.
-            </p>
-          </Panel>
+          <ReportArea
+            tab={tab.id}
+            slug={slug}
+            status={office.status}
+            loading={report.isLoading}
+            error={report.error as Error | null}
+            data={report.data ?? null}
+            rangeLabel={
+              "preset" in params
+                ? (params.preset ?? "all")
+                : `${params.from ?? "start"}_${params.to ?? "today"}`
+            }
+          />
 
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <Panel title="Synchronization">
@@ -265,5 +300,127 @@ function OfficePage() {
         </>
       )}
     </TmShell>
+  );
+}
+
+function ReportArea({
+  tab,
+  slug,
+  status,
+  loading,
+  error,
+  data,
+  rangeLabel,
+}: {
+  tab: string;
+  slug: string;
+  status: string;
+  loading: boolean;
+  error: Error | null;
+  data: Report | null;
+  rangeLabel: string;
+}) {
+  if (status !== "configured")
+    return (
+      <Panel>
+        <p className="text-[var(--tm-muted)]">
+          {status === "pending"
+            ? "This office is awaiting Open Dental keys; nothing is fetched or reported."
+            : "This office has a configuration error; reports are unavailable."}
+        </p>
+      </Panel>
+    );
+  if (loading) return <Skeleton className="h-72 w-full" />;
+  if (error)
+    return (
+      <Panel>
+        <p className="text-red-600">Could not load reports: {error.message}</p>
+      </Panel>
+    );
+  if (!data)
+    return (
+      <Panel>
+        <p className="text-[var(--tm-muted)]">
+          No snapshot has been published for this office yet, so there is
+          nothing to report. Use Refresh to queue a pull.
+        </p>
+      </Panel>
+    );
+  const m = data.meta;
+  const body = (() => {
+    switch (tab) {
+      case "patients":
+        return data.patients && <PatientsTab r={data.patients} />;
+      case "scheduling":
+        return data.scheduling && <SchedulingTab r={data.scheduling} />;
+      case "clinical":
+        return data.clinical && <ClinicalTab r={data.clinical} />;
+      case "financial":
+        return data.financial && <FinancialTab r={data.financial} />;
+      case "finance":
+        return (
+          data.finance && (
+            <FinanceTab
+              r={data.finance}
+              office={slug}
+              rangeLabel={rangeLabel}
+            />
+          )
+        );
+      case "production":
+        return (
+          data.providerReport && (
+            <ProviderTab
+              r={data.providerReport}
+              office={slug}
+              rangeLabel={rangeLabel}
+            />
+          )
+        );
+      case "insurance":
+        return data.insurance && <InsuranceTab r={data.insurance} />;
+      case "comms":
+        return data.comms && <CommsTab r={data.comms} />;
+      case "admin":
+        return data.admin && <AdminTab r={data.admin} />;
+    }
+    return null;
+  })();
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-[var(--tm-muted)]">
+        <StatePill state={m.state} building={m.building} />
+        <span>
+          Source: {m.source} · generation{" "}
+          <span className="font-mono">#{m.generationId}</span>
+          {m.generationId !== m.liveGenerationId && (
+            <> (live is #{m.liveGenerationId}; this view is being replaced)</>
+          )}{" "}
+          · data fetched{" "}
+          <span className="font-mono">{fmtTime(m.lastFetchedAt)}</span> · view
+          built <span className="font-mono">{fmtTime(m.builtAt)}</span>
+        </span>
+        {!m.complete && <Pill tone="warn">Snapshot incomplete</Pill>}
+        {m.inheritedFindings.length > 0 && (
+          <Pill tone="warn">
+            {m.inheritedFindings.length} inherited findings
+          </Pill>
+        )}
+        {m.failedResources.length > 0 && (
+          <Pill tone="bad">Failed: {m.failedResources.join(", ")}</Pill>
+        )}
+      </div>
+      {m.error && (
+        <p className="mb-3 text-xs text-red-600">
+          Latest view rebuild failed: {m.error}. Showing the previous view.
+        </p>
+      )}
+      {body ?? (
+        <Panel>
+          <p className="text-[var(--tm-muted)]">This tab is not available.</p>
+        </Panel>
+      )}
+      <p className="mt-2 text-xs text-[var(--tm-muted)]">{m.notices[0]}</p>
+    </>
   );
 }
