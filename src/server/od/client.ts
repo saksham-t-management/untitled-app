@@ -12,7 +12,8 @@ export type OdErrorKind =
   | "network"
   | "server"
   | "rate_limited"
-  | "cancelled";
+  | "cancelled"
+  | "empty_body";
 
 export class OdError extends Error {
   kind: OdErrorKind;
@@ -34,7 +35,13 @@ export class OdError extends Error {
     this.rowsFetched = rowsFetched;
   }
   get retryable() {
-    return ["timeout", "network", "server", "rate_limited"].includes(this.kind);
+    return [
+      "timeout",
+      "network",
+      "server",
+      "rate_limited",
+      "empty_body",
+    ].includes(this.kind);
   }
 }
 
@@ -199,32 +206,59 @@ export class OdClient {
     this.o.signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), this.o.timeoutMs);
     this.requests++;
-    let res: Response;
-    try {
-      res = await this.o.fetch(this.url(path, params), {
-        method,
-        headers: {
-          Authorization: this.auth,
-          Accept: "application/json",
-          ...(body ? { "Content-Type": "application/json" } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        signal: ctrl.signal,
-      });
-    } catch (e) {
-      if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+    // Timeout and cancellation stay armed through the body read: a stalled or
+    // interrupted body is a failure, never an empty result.
+    const classify = (e: unknown, stage: string) => {
+      if (this.o.signal?.aborted) return new OdError("cancelled", "cancelled");
       if (ctrl.signal.aborted)
-        throw new OdError("timeout", `timeout ${method} ${path}`);
-      throw new OdError(
+        return new OdError("timeout", `timeout ${stage} ${method} ${path}`);
+      return new OdError(
         "network",
-        `network error ${method} ${path}: ${(e as Error).message}`,
+        `network error ${stage} ${method} ${path}: ${(e as Error)?.message ?? String(e)}`,
       );
+    };
+    const abortRace = new Promise<never>((_, reject) => {
+      if (ctrl.signal.aborted) reject(new Error("aborted"));
+      ctrl.signal.addEventListener(
+        "abort",
+        () => reject(new Error("aborted")),
+        { once: true },
+      );
+    });
+    abortRace.catch(() => {});
+    let res: Response;
+    let text: string;
+    try {
+      try {
+        res = await Promise.race([
+          this.o.fetch(this.url(path, params), {
+            method,
+            headers: {
+              Authorization: this.auth,
+              Accept: "application/json",
+              ...(body ? { "Content-Type": "application/json" } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            signal: ctrl.signal,
+          }),
+          abortRace,
+        ]);
+      } catch (e) {
+        throw classify(e, "requesting");
+      }
+      try {
+        const reading = res.text();
+        reading.catch(() => {});
+        text = await Promise.race([reading, abortRace]);
+      } catch (e) {
+        res.body?.cancel().catch(() => {});
+        throw classify(e, "reading body of");
+      }
     } finally {
       clearTimeout(timer);
       this.o.signal?.removeEventListener("abort", onAbort);
     }
     if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
-    const text = await res.text().catch(() => "");
     if (!res.ok) {
       const snippet = text.slice(0, 200).replace(/\s+/g, " ");
       const s = res.status;
@@ -240,7 +274,13 @@ export class OdClient {
                 : "bad_request";
       throw new OdError(kind, `HTTP ${s} ${method} ${path}: ${snippet}`, s);
     }
-    if (!text.trim()) return [];
+    if (res.status === 204) return [];
+    if (!text.trim())
+      throw new OdError(
+        "empty_body",
+        `Empty response body from ${method} ${path}`,
+        res.status,
+      );
     try {
       return JSON.parse(text);
     } catch {

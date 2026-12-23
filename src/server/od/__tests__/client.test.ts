@@ -227,3 +227,100 @@ describe("office credentials and concurrency", () => {
     expect(fB.maxInFlight).toBe(4);
   });
 });
+
+describe("response body handling", () => {
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const interrupted = () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc('[{"PatNum": 1}, {"Pat'));
+          c.error(new Error("connection reset"));
+        },
+      }),
+      { status: 200 },
+    );
+  const stalled = () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc("[{"));
+        },
+      }),
+      { status: 200 },
+    );
+
+  it("an interrupted body is a retryable network failure, never an empty list", async () => {
+    let calls = 0;
+    const always = mk(
+      async () => {
+        calls++;
+        return interrupted();
+      },
+      "a",
+      { retries: 2 },
+    );
+    await expect(always.list("/patients")).rejects.toMatchObject({
+      kind: "network",
+    });
+    expect(calls).toBe(3);
+    let n = 0;
+    const recovers = mk(
+      async () => (n++ === 0 ? interrupted() : Response.json([{ PatNum: 7 }])),
+      "a",
+      { retries: 2 },
+    );
+    expect(await recovers.list("/patients")).toEqual([{ PatNum: 7 }]);
+  });
+
+  it("a stalled body times out (timeout covers the body read) and is retried", async () => {
+    let calls = 0;
+    const c = mk(
+      async () => {
+        calls++;
+        return stalled();
+      },
+      "a",
+      { timeoutMs: 30, retries: 1 },
+    );
+    await expect(c.list("/patients")).rejects.toMatchObject({
+      kind: "timeout",
+    });
+    expect(calls).toBe(2);
+  });
+
+  it("cancellation during a stalled body read reports cancelled", async () => {
+    const ctrl = new AbortController();
+    const c = mk(async () => stalled(), "a", {
+      timeoutMs: 10_000,
+      signal: ctrl.signal,
+    });
+    const p = c.list("/patients");
+    setTimeout(() => ctrl.abort(), 20);
+    await expect(p).rejects.toMatchObject({ kind: "cancelled" });
+  });
+
+  it("a genuine empty array is a valid empty result; an empty body is not", async () => {
+    const ok = mk(async () => new Response("[]", { status: 200 }));
+    expect(await ok.list("/operatories")).toEqual([]);
+    const it = ok.pages("/operatories");
+    const r = await it.next();
+    expect(r).toMatchObject({
+      done: true,
+      value: { truncated: false, rows: 0 },
+    });
+    let calls = 0;
+    const blank = mk(
+      async () => {
+        calls++;
+        return new Response("", { status: 200 });
+      },
+      "a",
+      { retries: 1 },
+    );
+    await expect(blank.list("/operatories")).rejects.toMatchObject({
+      kind: "empty_body",
+    });
+    expect(calls).toBe(2);
+  });
+});

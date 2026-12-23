@@ -180,19 +180,20 @@ function makeRun(ctx: EngineCtx, gen: number) {
     return by;
   }
 
-  const historyResources = (patNum: number, statuses: Map<number, string>) =>
-    !settings.adjIncludeInactive && statuses.get(patNum) === "Inactive"
-      ? PATIENT_HISTORY.filter((r) => r !== "adjustments")
-      : [...PATIENT_HISTORY];
-
-  /** Fan-out with retry-after-delay, single-row fallback, then drop. */
+  /**
+   * Fan-out with retry-after-delay, single-row fallback, then drop. Dropped
+   * patients are recorded with their full target list so the next pull
+   * (incremental or full) retries them.
+   */
   async function patientHistories(
     patNums: number[],
-    statuses: Map<number, string>,
+    resources: readonly string[],
+    code = "patient_history_dropped",
+    inheritedFrom?: number,
   ) {
     const failed: number[] = [];
     const fetchOne = async (p: number, limit?: number) => {
-      const by = await fetchHistory(p, historyResources(p, statuses), limit);
+      const by = await fetchHistory(p, resources, limit);
       await store.replacePatient(gen, office, p, by);
       verified = true;
     };
@@ -232,32 +233,24 @@ function makeRun(ctx: EngineCtx, gen: number) {
         ctx.signal,
       );
     }
+    dropped.sort((a, b) => a - b);
     if (dropped.length)
       findings.push({
-        code: "patient_history_dropped",
+        code,
         severity: "gap",
+        resource: resources.length === 1 ? resources[0] : undefined,
+        resources: [...resources],
         count: dropped.length,
-        detail: `${dropped.length} patient histories could not be retrieved after retry and single-row fallback.`,
+        detail: `${dropped.length} patient ${resources.join("/")} histories could not be retrieved after retry and single-row fallback; they will be retried on the next pull.`,
         sample: dropped.slice(0, 20),
+        targets: dropped,
+        ...(inheritedFrom ? { inheritedFrom } : {}),
       });
-    if (!settings.adjIncludeInactive) {
-      const skipped = patNums.filter(
-        (p) => statuses.get(p) === "Inactive",
-      ).length;
-      findings.push({
-        code: "inactive_adjustments_skipped",
-        severity: "gap",
-        resource: "adjustments",
-        count: skipped,
-        detail:
-          "Adjustment scan excluded inactive patients (SYNC_ADJ_INCLUDE_INACTIVE=false).",
-      });
-    }
     return { failedFirst: failed.length, dropped };
   }
 
-  async function paysplitsFor(payNums: number[]) {
-    let failedCount = 0;
+  async function paysplitsFor(payNums: number[], inheritedFrom?: number) {
+    const failedPays: number[] = [];
     await pool(
       payNums,
       settings.odConcurrency,
@@ -277,31 +270,80 @@ function makeRun(ctx: EngineCtx, gen: number) {
           );
         } catch (e) {
           if ((e as OdError).kind === "cancelled") throw e;
-          failedCount++;
+          failedPays.push(payNum);
         }
       },
       ctx.signal,
     );
-    if (failedCount)
+    failedPays.sort((a, b) => a - b);
+    if (failedPays.length)
       findings.push({
         code: "paysplits_missing",
         severity: "gap",
         resource: "paysplits",
-        count: failedCount,
-        detail: `Payment splits could not be retrieved for ${failedCount} payments.`,
+        count: failedPays.length,
+        detail: `Payment splits could not be retrieved for ${failedPays.length} payments; they will be retried on the next pull.`,
+        sample: failedPays.slice(0, 20),
+        targets: failedPays,
+        ...(inheritedFrom ? { inheritedFrom } : {}),
       });
   }
 
   /** Repairs, backfill, and completeness findings. Returns extra dropped lookups. */
-  async function repairAndCheck(
+  /**
+   * Census-wide adjustment scan, independent of the recent-activity roster.
+   * The pull row is "ok" only when every census patient was scanned.
+   */
+  async function adjustmentCensus(
     statuses: Map<number, string>,
-  ): Promise<number[]> {
+    censusTruncated: boolean,
+  ) {
+    const startedAt = new Date();
+    const all = [...statuses.keys()].sort((a, b) => a - b);
+    const skipped = settings.adjIncludeInactive
+      ? []
+      : all.filter((p) => statuses.get(p) === "Inactive");
+    const skip = new Set(skipped);
+    const targets = all.filter((p) => !skip.has(p));
+    const { dropped } = await patientHistories(
+      targets,
+      ["adjustments"],
+      "adjustment_scan_dropped",
+    );
+    if (skipped.length)
+      findings.push({
+        code: "inactive_adjustments_skipped",
+        severity: "gap",
+        resource: "adjustments",
+        count: skipped.length,
+        detail:
+          "Adjustment scan excluded inactive patients (SYNC_ADJ_INCLUDE_INACTIVE=false); their adjustments are not in this snapshot.",
+      });
+    const complete = !dropped.length && !skipped.length && !censusTruncated;
+    await store.recordPull({
+      generationId: gen,
+      office,
+      resource: "adjustments",
+      status: complete ? "ok" : "partial",
+      rows: (await store.counts(gen)).adjustments ?? 0,
+      pages: targets.length,
+      rangeFrom: null,
+      rangeTo: null,
+      startedAt,
+      error: complete
+        ? undefined
+        : `scanned ${targets.length - dropped.length} of ${all.length} census patients${censusTruncated ? " (census truncated)" : ""}`,
+    });
+    return { dropped, scanned: targets.length };
+  }
+
+  async function repairAndCheck(extraRefs: number[] = []): Promise<number[]> {
     const missing = await store.completedApptPatientsMissingProcs(
       gen,
       settings.repairMax,
     );
     if (missing.length) {
-      await patientHistories(missing, statuses);
+      await patientHistories(missing, ["procedurelogs", "claimprocs"]);
       const still = await store.completedApptPatientsMissingProcs(
         gen,
         settings.repairMax,
@@ -348,7 +390,12 @@ function makeRun(ctx: EngineCtx, gen: number) {
         sample: stillClaims.slice(0, 20),
       });
 
-    const refs = await store.referencedPatientsMissing(gen, settings.repairMax);
+    const refs = [
+      ...new Set([
+        ...(await store.referencedPatientsMissing(gen, settings.repairMax)),
+        ...extraRefs,
+      ]),
+    ];
     const lookupFailed: number[] = [];
     const lookup = async (p: number) => {
       const raw = await client.list(OD_PATHS.patient(p));
@@ -389,6 +436,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
         count: lookupFailed.length,
         detail: "Referenced patients could not be retrieved after retry.",
         sample: lookupFailed.slice(0, 20),
+        targets: lookupFailed,
       });
     return lookupFailed;
   }
@@ -418,6 +466,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
   return {
     sweep,
     patientHistories,
+    adjustmentCensus,
     paysplitsFor,
     repairAndCheck,
     enforceDropPolicy,
@@ -552,7 +601,11 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
         );
 
     const patients = [...roster].sort((a, b) => a - b);
-    const hist = await run.patientHistories(patients, statuses);
+    const hist = await run.patientHistories(patients, [
+      "procedurelogs",
+      "claimprocs",
+    ]);
+    const adj = await run.adjustmentCensus(statuses, census.truncated);
     await run.paysplitsFor(payNums);
 
     for (const res of GLOBAL_RESOURCES) {
@@ -598,10 +651,10 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
       detail: `Documents, patient notes and sheets sampled for ${sample.length} patients (${sampleFails} lookups failed).`,
     });
 
-    const lookupDrops = await run.repairAndCheck(statuses);
+    const lookupDrops = await run.repairAndCheck();
     run.enforceDropPolicy(
-      hist.dropped.length + lookupDrops.length,
-      patients.length,
+      new Set([...hist.dropped, ...adj.dropped, ...lookupDrops]).size,
+      new Set([...patients, ...statuses.keys()]).size,
     );
     return run.finish();
   });
@@ -672,19 +725,90 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
       }
     }
     const patients = [...affected].sort((a, b) => a - b);
-    const hist = await run.patientHistories(patients, new Map());
+    const hist = await run.patientHistories(patients, PATIENT_HISTORY);
     await run.paysplitsFor(payNums);
-    const lookupDrops = await run.repairAndCheck(new Map());
+
+    // Carry the parent's unresolved gaps forward: retry what can be retried,
+    // keep notices that only a full rebuild can clear.
+    const parent = await store.meta(live.id);
+    const origin = (f: SyncFinding) => f.inheritedFrom ?? live.id;
+    const retriedDrops: number[] = [];
+    let attempted = patients.length;
+    const retriedResources = new Set<string>();
+    for (const f of parent.findings) {
+      if (REASSESSED.has(f.code)) continue;
+      const targets = f.targets ?? [];
+      if (
+        (f.code === "patient_history_dropped" ||
+          f.code === "adjustment_scan_dropped") &&
+        targets.length
+      ) {
+        const resources = f.resources?.length
+          ? f.resources
+          : f.code === "adjustment_scan_dropped"
+            ? ["adjustments"]
+            : [...PATIENT_HISTORY];
+        const pending = targets.filter((p) => !affected.has(p));
+        attempted += pending.length;
+        const r = await run.patientHistories(
+          pending,
+          resources,
+          f.code,
+          origin(f),
+        );
+        retriedDrops.push(...r.dropped);
+        continue;
+      }
+      if (f.code === "paysplits_missing" && targets.length) {
+        const done = new Set(payNums);
+        await run.paysplitsFor(
+          targets.filter((p) => !done.has(p)),
+          origin(f),
+        );
+        continue;
+      }
+      if (f.code === "resource_failed" && f.resource) {
+        retriedResources.add(f.resource);
+        await store.deleteResource(gen, f.resource);
+        const r = await run.sweep(
+          f.resource,
+          `/${f.resource}`,
+          {},
+          settings.resourceCap,
+        );
+        if (!r.ok) run.findings.push({ ...f, inheritedFrom: origin(f) });
+        continue;
+      }
+      run.findings.push({ ...f, inheritedFrom: origin(f) });
+    }
+    for (const x of parent.failures)
+      if (
+        !retriedResources.has(x.resource) &&
+        !run.failures.some((y) => y.resource === x.resource)
+      )
+        run.failures.push(x);
+
+    const inheritedLookups = parent.findings
+      .filter((f) => f.code === "patient_lookup_failed")
+      .flatMap((f) => f.targets ?? f.sample ?? []);
+    const lookupDrops = await run.repairAndCheck(inheritedLookups);
     run.findings.push({
       code: "incremental_scope",
       severity: "info",
       count: patients.length,
       detail: `Changes since ${sinceStr} (${settings.overlapMin} min overlap). Patient demographics refresh with full rebuilds only.`,
     });
-    run.enforceDropPolicy(
-      hist.dropped.length + lookupDrops.length,
-      patients.length,
-    );
+    const dropped = new Set([...hist.dropped, ...retriedDrops, ...lookupDrops]);
+    run.enforceDropPolicy(dropped.size, attempted + inheritedLookups.length);
     return run.finish();
   });
 }
+
+/** Findings recomputed from the whole snapshot on every pull, never copied. */
+const REASSESSED = new Set([
+  "completed_appt_without_procedures",
+  "claims_missing_detail",
+  "patient_lookup_failed",
+  "incremental_scope",
+  "fatal",
+]);

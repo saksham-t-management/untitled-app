@@ -80,6 +80,31 @@ export function createSyncStore(db: Db) {
         FROM od_records WHERE generation_id = ${parent} AND office = ${office}`);
     },
 
+    /** Findings and failures recorded on a generation (used to carry gaps forward). */
+    async meta(gen: number) {
+      const r = await db.execute(sql`
+        SELECT findings, failures FROM od_generations WHERE id = ${gen}`);
+      const row = rowsOf<{
+        findings: schema.SyncFinding[] | null;
+        failures: Array<{ resource: string; error: string }> | null;
+      }>(r)[0];
+      return {
+        findings: row?.findings ?? [],
+        failures: row?.failures ?? [],
+      };
+    },
+
+    async deleteResource(gen: number, resource: string) {
+      await db
+        .delete(odRecords)
+        .where(
+          and(
+            eq(odRecords.generationId, gen),
+            eq(odRecords.resource, resource),
+          ),
+        );
+    },
+
     async write(
       gen: number,
       office: string,

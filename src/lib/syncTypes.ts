@@ -5,6 +5,12 @@ export type SyncFinding = {
   count?: number;
   detail: string;
   sample?: number[];
+  /** Full list of records to retry (patients, payments) on the next pull. */
+  targets?: number[];
+  /** Resources the targets still need. */
+  resources?: string[];
+  /** Generation the finding was first raised in, when carried forward. */
+  inheritedFrom?: number;
 };
 
 export type OfficeSyncStatus = {

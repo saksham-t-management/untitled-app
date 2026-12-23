@@ -412,6 +412,224 @@ describe.skipIf(!hasDb)(
       });
     });
 
+    describe("stage 2 review regressions", () => {
+      const codes = (fs: Array<{ code: string }>) => fs.map((x) => x.code);
+      const genRow = async (id: number | null) =>
+        (
+          await t.raw(
+            `SELECT complete, findings FROM od_generations WHERE id = $1`,
+            [id],
+          )
+        )[0] as {
+          complete: boolean;
+          findings: Array<{
+            code: string;
+            resource?: string;
+            targets?: number[];
+            inheritedFrom?: number;
+          }>;
+        };
+
+      it("full rebuild scans adjustments for the whole census, not just the recent roster", async () => {
+        const data = syntheticPractice();
+        // Patient 12: inactive, no appointments/payments/claims. Patient 9: active, outside roster.
+        data.adjustments.push({
+          AdjNum: 701,
+          PatNum: 9,
+          AdjDate: "2025-03-01",
+          AdjAmt: -25,
+        });
+        const { ctx, f } = ctxFor("adj-census", data);
+        const res = await runFullSync(ctx);
+        expect(res.status).toBe("published");
+        const gen = res.generationId as number;
+        const adj = await recordsOf(gen, "adjustments");
+        expect(adj.map((a) => Number(a.pat_num)).sort((a, b) => a - b)).toEqual(
+          [9, 12],
+        );
+        const adjPats = new Set(
+          f.log
+            .filter((l) => l.path === "/adjustments")
+            .map((l) => l.params.get("PatNum")),
+        );
+        expect(adjPats.size).toBe(12);
+        // Roster histories stay separate: no procedure lookup for non-roster patients.
+        expect(
+          f.log.some(
+            (l) =>
+              l.path === "/procedurelogs" && l.params.get("PatNum") === "9",
+          ),
+        ).toBe(false);
+        const pull = await t.raw(
+          `SELECT status FROM od_pulls WHERE generation_id=$1 AND resource='adjustments'`,
+          [gen],
+        );
+        expect(pull[0].status).toBe("ok");
+      });
+
+      it("excluding inactive patients leaves the adjustment scan marked partial and the snapshot incomplete", async () => {
+        const s = { ...settings, adjIncludeInactive: false };
+        const { ctx } = ctxFor("adj-skip", syntheticPractice(), {}, s);
+        const res = await runFullSync(ctx);
+        expect(res.status).toBe("published");
+        const gen = res.generationId as number;
+        expect(await recordsOf(gen, "adjustments")).toHaveLength(0);
+        const pull = await t.raw(
+          `SELECT status FROM od_pulls WHERE generation_id=$1 AND resource='adjustments'`,
+          [gen],
+        );
+        expect(pull[0].status).toBe("partial");
+        const g = await genRow(gen);
+        expect(g.complete).toBe(false);
+        expect(codes(g.findings)).toContain("inactive_adjustments_skipped");
+        // The notice survives an incremental with no related changes.
+        const { ctx: c2 } = ctxFor("adj-skip", syntheticPractice(), {}, s);
+        const inc = await runIncrementalSync(c2);
+        expect(inc.status).toBe("published");
+        const g2 = await genRow(inc.generationId);
+        expect(g2.complete).toBe(false);
+        const carried = g2.findings.find(
+          (x) => x.code === "inactive_adjustments_skipped",
+        );
+        expect(carried?.inheritedFrom).toBe(gen);
+        expect(codes(g2.findings)).toContain("document_sample");
+      });
+
+      it("a failed reference resource stays incomplete after an unrelated incremental, and clears once repaired", async () => {
+        const data = syntheticPractice();
+        const carriersDown = {
+          fail: (q: { path: string }) =>
+            q.path === "/carriers"
+              ? new Response("refused", { status: 403 })
+              : undefined,
+        };
+        const { ctx } = ctxFor("ref-fail", data, carriersDown);
+        const full = await runFullSync(ctx);
+        expect(full.status).toBe("published");
+        data.procedurelogs.push({
+          ProcNum: 298,
+          PatNum: 3,
+          ProcDate: "2026-12-22",
+          DateTStamp: "2099-01-01 00:00:00",
+        });
+        const { ctx: c2 } = ctxFor("ref-fail", data, carriersDown);
+        const inc = await runIncrementalSync(c2);
+        expect(inc.status).toBe("published");
+        const g = await genRow(inc.generationId);
+        expect(g.complete).toBe(false);
+        const f = g.findings.find((x) => x.code === "resource_failed");
+        expect(f?.resource).toBe("carriers");
+        expect(f?.inheritedFrom).toBe(full.generationId);
+        const fail = await t.raw(
+          `SELECT failures FROM od_generations WHERE id=$1`,
+          [inc.generationId],
+        );
+        expect(
+          (fail[0].failures as Array<{ resource: string }>).map(
+            (x) => x.resource,
+          ),
+        ).toContain("carriers");
+
+        data.carriers = [{ CarrierNum: 1, CarrierName: "Synthetic Carrier" }];
+        const { ctx: c3 } = ctxFor("ref-fail", data);
+        const fixed = await runIncrementalSync(c3);
+        expect(fixed.status).toBe("published");
+        const g3 = await genRow(fixed.generationId);
+        expect(codes(g3.findings)).not.toContain("resource_failed");
+        expect(g3.complete).toBe(true);
+        expect(
+          await recordsOf(fixed.generationId as number, "carriers"),
+        ).toHaveLength(1);
+      });
+
+      it("previously dropped patients are retried without new changes; findings clear only on success", async () => {
+        const failing = {
+          fail: (q: { path: string; params: URLSearchParams }) =>
+            (q.path === "/claimprocs" && q.params.get("PatNum") === "3") ||
+            (q.path === "/adjustments" && q.params.get("PatNum") === "10")
+              ? new Response("x", { status: 400 })
+              : undefined,
+        };
+        const data = syntheticPractice();
+        data.adjustments.push({
+          AdjNum: 702,
+          PatNum: 10,
+          AdjDate: "2026-01-02",
+          AdjAmt: -5,
+        });
+        const { ctx } = ctxFor("retry", data, failing);
+        const full = await runFullSync(ctx);
+        expect(full.status).toBe("published");
+        const g1 = await genRow(full.generationId);
+        expect(
+          g1.findings.find((x) => x.code === "patient_history_dropped")
+            ?.targets,
+        ).toEqual([3]);
+        expect(
+          g1.findings.find((x) => x.code === "adjustment_scan_dropped")
+            ?.targets,
+        ).toEqual([10]);
+
+        // Still failing, no upstream changes: retried, finding retained.
+        const { ctx: c2, f: f2 } = ctxFor("retry", data, failing);
+        const inc = await runIncrementalSync(c2);
+        expect(inc.status).toBe("published");
+        expect(
+          f2.log.some(
+            (l) => l.path === "/claimprocs" && l.params.get("PatNum") === "3",
+          ),
+        ).toBe(true);
+        const g2 = await genRow(inc.generationId);
+        expect(g2.complete).toBe(false);
+        const kept = g2.findings.find(
+          (x) => x.code === "patient_history_dropped",
+        );
+        expect(kept?.targets).toEqual([3]);
+        expect(kept?.inheritedFrom).toBe(full.generationId);
+        expect(codes(g2.findings)).toContain("adjustment_scan_dropped");
+
+        // Upstream recovers, still no changes: repaired and cleared.
+        const { ctx: c3, f: f3 } = ctxFor("retry", data);
+        const inc2 = await runIncrementalSync(c3);
+        expect(inc2.status).toBe("published");
+        expect(
+          f3.log.some(
+            (l) => l.path === "/adjustments" && l.params.get("PatNum") === "10",
+          ),
+        ).toBe(true);
+        const g3 = await genRow(inc2.generationId);
+        expect(codes(g3.findings)).not.toContain("patient_history_dropped");
+        expect(codes(g3.findings)).not.toContain("adjustment_scan_dropped");
+        expect(g3.complete).toBe(true);
+        const adj = await recordsOf(inc2.generationId as number, "adjustments");
+        expect(adj.map((a) => Number(a.pat_num))).toContain(10);
+      });
+
+      it("an interrupted census body fails the pull and keeps the previous live snapshot", async () => {
+        const { ctx } = ctxFor("body", syntheticPractice());
+        const first = await runFullSync(ctx);
+        expect(first.status).toBe("published");
+        const { ctx: c2 } = ctxFor("body", syntheticPractice(), {
+          fail: (q) =>
+            q.path === "/patients"
+              ? new Response(
+                  new ReadableStream({
+                    start(c) {
+                      c.enqueue(new TextEncoder().encode('[{"PatNum":'));
+                      c.error(new Error("connection reset"));
+                    },
+                  }),
+                  { status: 200 },
+                )
+              : undefined,
+        });
+        const res = await runFullSync(c2);
+        expect(res.status).toBe("failed");
+        expect(res.error).toMatch(/network error reading body/);
+        expect(await liveOf("body")).toBe(first.generationId);
+      });
+    });
+
     describe("durable queue", () => {
       it("dedupes, prioritizes office refresh, runs one job at a time, recovers abandoned jobs", async () => {
         const q = createQueue(t.db);
