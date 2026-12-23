@@ -43,6 +43,13 @@
       "when": 1798029361949,
       "tag": "0005_smart_grim_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798044019239,
+      "tag": "0006_gigantic_ogun",
+      "breakpoints": true
     }
   ]
 }

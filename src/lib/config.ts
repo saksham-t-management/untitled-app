@@ -1,3 +1,4 @@
+import { parseMsSettings } from "@/lib/msSettings";
 import { parseStage4Settings } from "@/lib/stage4Settings";
 import { type EnvMap, parseOffices } from "@/lib/offices";
 import { parseSyncSettings } from "@/lib/syncSettings";
@@ -88,6 +89,12 @@ export function validateConfig(env: EnvMap): ConfigReport {
     errors.push("SYNC_CRON_SECRET is a placeholder value.");
   if (env.SYNC_CRON_SECRET && env.SYNC_CRON_SECRET.trim().length < 24)
     errors.push("SYNC_CRON_SECRET must be at least 24 characters.");
+
+  const ms = parseMsSettings(env);
+  errors.push(...ms.errors);
+  warnings.push(...ms.warnings);
+  if (isPlaceholder(env.MS_CLIENT_SECRET))
+    errors.push("MS_CLIENT_SECRET is a placeholder value.");
 
   const s4 = parseStage4Settings(env);
   errors.push(...s4.errors);

@@ -3,8 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 5A): 29 test files, 279 tests passing (261 from stages 1–4, all retained, + 18 new Stage 5A tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000` (slow database round-trips here exceed the 5 s default). Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code. Changed screens compile in the dev server (HTTP 200, no import-protection errors).
+Test run (stage 5B): 31 test files, 293 tests passing (279 from stages 1–5A, all retained, + 14 new Stage 5B tests). Run with `bunx vitest run --testTimeout=300000 --hookTimeout=300000`. Biome clean for every changed file; `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`). Dev server: `/api/microsoft*` answer 401 signed out and 405 for wrong methods; `/microsoft/connect/<token>` and `/microsoft/approved` are public pages that say "not set up" while Microsoft credentials are absent.
 
+Previous run (stage 5A): 29 files, 279 tests.
 Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
 
 Previous run (stage 4): 26 files, 256 tests.
@@ -249,6 +250,45 @@ Note: ledger months stored before this change cover only through their fetch day
 
 Stage 5A tests: `src/server/reports/__tests__/qr62314.test.ts` (10: exact bytes/checksum, executable-SQL facts, modified-asset refusal, trusted vs generic guard, cell parsing, header-discovered provider columns with renamed keys, unavailable vs empty, exact text sent, 3×30 s timeout retries, no retry on refusal); `src/server/stage4/__tests__/stage5a.test.ts` (8: 14-month coverage and cadences, operatory read, gross/net per appointment/operatory/office, appointment-based provider attribution, header colours, broad blockouts, PDF gross/net/read time, patient measures and format version). Updated: the reconciliation integration test now runs the trusted QR62314 path against a test emulation of its SQL (`qrEmulator.ts`) and checks "could not run" after four timeouts; the mixed empty/unreachable morning test checks the `[INCOMPLETE]` subject and plain-language body. The flaky final assertion in the Stage 3 malformed-ledger test now selects the affected month explicitly (it read an unordered first row).
 
+## Stage 5B — Microsoft 365 connections and email storage
+
+No Microsoft credentials have been supplied, so nothing here is **Live-tested**; no browser is available, so nothing is **Browser-tested**. All Microsoft behaviour was exercised against a simulated identity platform and Graph (`src/server/ms/__tests__/fakeMicrosoft.ts`: RS256-signed ID tokens from a local key, PKCE enforcement, refresh-token rotation and revocation, admin-consent tenants, paged directory).
+
+| Requirement | Implementation | Implemented | Controlled-tested | Browser-tested | Live-tested |
+|---|---|---|---|---|---|
+| **Configuration** | | | | | |
+| PUBLIC_URL, MS_CLIENT_ID, MS_CLIENT_SECRET, MS_TENANT_ID, MS_LINK_AUTHORITY (organizations default, common allowed), EMAIL_ADMINS, MAIL_POLL_SECONDS=60, MAIL_BACKFILL_DAYS=30, DIRECTORY_REFRESH_HOURS=6; MS_LOGIN_URL / MS_GRAPH_URL test overrides ignored in production; server-only; manifest + `.env.example`; Settings shows set/unset only | `src/lib/msSettings.ts`, `validateConfig`, `CONFIG_MANIFEST` | Yes | Yes | No | n/a |
+| Without credentials the app works normally and Microsoft 365 says "Not configured" with the missing variables; dependent actions disabled with the reason | `parseMsSettings`, `msStatus`, `MicrosoftPanel` | Yes | Yes | No | n/a |
+| **Storage** (separate from dental tables; migration `0006`) | | | | | |
+| Organization connection, approval links (token hash only), OAuth flows, directory people, mailboxes, private encrypted refresh tokens, messages, chat sessions, read audit, job status, connection activity, patient index; keys, partial unique indexes, cascades | `src/server/db/emailSchema.ts` | Yes | Yes | n/a | n/a |
+| Tokens server-side only: refresh tokens AES-256-GCM encrypted (key derived from MS_CLIENT_SECRET); PKCE verifiers encrypted; never returned by the API or written to logs/activity | `src/server/ms/crypto.ts`, `service.ts` | Yes | Yes | n/a | No |
+| Multi-step writes are single statements or one batch transaction (mailbox + token upsert, org switch, directory replace, disconnect) | `service.ts` | Yes | Yes | n/a | n/a |
+| **Personal mailbox** | | | | | |
+| "Connect my mailbox" for any signed-in user; authorization code + PKCE S256 + OIDC nonce; scopes `openid profile email offline_access User.Read Mail.Read`; authority organizations/common/pinned tenant; redirect PUBLIC_URL/microsoft/approved | `startPersonal`, `personalAuthorizeUrl` | Yes | Yes | No | No |
+| ID token validated (tenant keys, issuer, audience, nonce, expiry), `/me` must match the token's account; mailbox owned by the app user who started the flow, who must still be the signed-in user at return | `verifyIdToken`, `finishPersonal` | Yes | Yes | No | No |
+| Rotated refresh tokens persisted atomically (version compare); revoked/invalid authorization → "Reconnect required", no repeated attempts until reconnected; owner disconnect | `delegatedAccessToken`, `disconnectPersonal` | Yes | Yes | No | No |
+| No established Microsoft authentication library is installed (MSAL not available; dependencies cannot be added here): the protocol uses `jose` for token verification and direct endpoint calls | `identity.ts` | Yes | Yes | n/a | No |
+| **Organization / shared mailboxes** | | | | | |
+| EMAIL_ADMINS only (plus the platform viewer and access checks) connect/disconnect the organization, create organization links, search the directory, add/remove/check shared mailboxes | `requireAdmin` in `service.ts`; `guard` in `apiMs.ts` | Yes | Yes | No | No |
+| Admin consent with `https://graph.microsoft.com/.default` (User.ReadBasic.All, Mail.Read application permissions); returned tenant validated with an app-only token and `/organization`, never trusted from the URL | `startOrgConsent`, `finishOrg` | Yes | Yes | No | No |
+| Directory read in the background (ops tick, every DIRECTORY_REFRESH_HOURS, paged, replaced in one transaction); mailboxes chosen by stored directory ID with address/name resolved server-side | `refreshDirectory`, `msTick`, `addOrgMailbox` | Yes | Yes | No | No |
+| MS_TENANT_ID pins the tenant: authority, wrong-tenant accounts/consents refused, organization switching disabled | `verifyIdToken`, `finishOrg`, `msStatus` | Yes | Yes | No | No |
+| **Approval links** | | | | | |
+| Two purposes, seven days, one use: organization consent (administrators) and delegated approval (any signed-in user; requests only the named delegated scopes with admin consent prompt, connects no mailbox, keeps no token) | `createInvitation`, `startFromInvitation`, `finishDelegatedApproval` | Yes | Yes | No | No |
+| Public landing `/microsoft/connect/<token>` explains the request; explicit "Continue" starts a 15-minute browser-bound flow (HttpOnly, SameSite=Lax, path-scoped cookie, Secure in production/https) | `handleMsConnectPage`, `pages.ts` | Yes | Yes (logic, cookie flags) | No | No |
+| `/microsoft/approved` accepts only a matching, unexpired, single-use flow from the starting browser, consumed transactionally; clear messages for denial, expired link/flow, wrong browser, replay, wrong tenant, wrong app user, consent required and sign-in errors, without secrets | `completeCallback`, `handleMsApproved` | Yes | Yes | No | No |
+| Root sign-in guard kept; only the two public Microsoft pages are excluded | `__root.tsx` | Yes | Yes | No | n/a |
+| **Visibility** | | | | | |
+| Shared mailboxes (active, connected tenant) visible to signed-in users; personal messages only to their owner; administrators see personal status metadata and can disconnect, never read; applied in list, count, search and lookup (audited) through one rule, ready for chat context and assistant tools | `visibleMailboxSql`, `listMessages`, `countMessages`, `searchMessages`, `getMessage` | Yes | Yes | n/a | No |
+| Durable identity: reconnect reuses the owner's mailbox row; another app user connecting the same account gets a new row; a personal mailbox is never converted to an organization mailbox | partial unique indexes, upserts | Yes | Yes | n/a | No |
+| **Settings** | | | | | |
+| Microsoft 365 card: connect/status/check/disconnect my mailbox, delegated approval link + copy, organization status/connect/disconnect, organization approval link + copy, directory search, add/remove shared mailboxes, Check now, background jobs, recent activity, administrator personal-mailbox status list; controls follow server-resolved capability | `src/components/tm/microsoft.tsx` | Yes | Server side only | No | No |
+| Not built in 5B (by instruction): inbox synchronization (MAIL_POLL_SECONDS / MAIL_BACKFILL_DAYS are configured and shown but unused), chat, patient indexing | — | No | — | — | — |
+
+Stage 5B tests: `src/server/ms/__tests__/ms.test.ts` (10: settings/defaults/overrides, token encryption, personal PKCE/OIDC connect and replay, wrong browser/expiry/wrong user/denial/consent-required/bad signature, rotation and revocation pause and reconnect, organization consent with forged-tenant rejection, directory paging and administrator-only actions, private-mailbox isolation and durable identity, approval links (delegated connects nothing; organization link single completion; seven-day expiry), tenant pinning, not configured); `src/services/__tests__/guardsMs.test.ts` (4: guards, public pages, cookie flags, no token logging).
+
+Known limitations (5B): the refresh-token key is derived from MS_CLIENT_SECRET, so rotating that secret makes every personal mailbox "Reconnect required"; disconnecting the organization stops use in the app but the approval itself must be withdrawn in Microsoft Entra; the connect/disconnect UI was compiled but not viewed in a browser; nothing has been tried against a real Microsoft tenant.
+
 ### Stage 4 tests (controlled)
 
 `src/server/stage4/__tests__/snapshot.test.ts` (16), `ops.test.ts` (13), `delivery.test.ts` (17), `src/services/__tests__/guards4.test.ts` (3): working days and DST; prior-year overrides; totals/averages/projections and zero denominators; sorting and CSV; one-page PDF content; first-completed-appointment counts; scheduled-production discounts, units, estimates and preference; prior-year production; stored-data-only reads; cutoff preparation, retry window, regular-read fallback, saved stability, live override, delayed capture after restart, reclaimed abandoned job; payroll boundaries, freeze wait/stale offices, unique concurrent freezes, ineligible/late captures, missed freezes, comparisons, calendar changes; morning layout, lanes, blockouts, fallback columns, privacy, retry and skip rules; recipients, cadence, retries and duplicate-send prevention; missed-schedule recovery; SnapShot `[DATA INCOMPLETE]` delivery; payroll delivered once per frozen period; reconciliation findings; copy-check classification; overlapping-run prevention.
@@ -278,7 +318,7 @@ Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` an
 - **Members/recipients**: the creator's email comes from the platform sign-in. In development open-access mode there is no account email, so schedules cannot be created there.
 
 ## Not built yet (later stages, not claimed)
-Microsoft 365 inboxes and the AI email assistant (Stage 5+, not started).
+Inbox synchronization, the AI email assistant (chat) and patient indexing of email (Stage 5C+, not started). Microsoft 365 connections and email storage are Stage 5B (above).
 
 ## Configuration you need to add (then restart)
 1. `OD_LOCATIONS`, plus `OD_LOC_<PREFIX>_DEVELOPER_KEY` and `OD_LOC_<PREFIX>_CUSTOMER_KEY` for each office (optional `_NAME`).

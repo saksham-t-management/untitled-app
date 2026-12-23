@@ -22,15 +22,19 @@ import { Route as ApiDailySnapshotDotpdfRouteImport } from './routes/api.daily-s
 import { Route as ApiDataChecksRouteImport } from './routes/api.data-checks'
 import { Route as ApiLocationsRouteImport } from './routes/api.locations'
 import { Route as ApiMeRouteImport } from './routes/api.me'
+import { Route as ApiMicrosoftRouteImport } from './routes/api.microsoft'
 import { Route as ApiOverviewRouteImport } from './routes/api.overview'
 import { Route as ApiPlaybooksRouteImport } from './routes/api.playbooks'
 import { Route as ApiSnapshotRouteImport } from './routes/api.snapshot'
 import { Route as ApiSyncRouteImport } from './routes/api.sync'
+import { Route as MicrosoftApprovedRouteImport } from './routes/microsoft.approved'
 import { Route as ProtectedOfficeSlugRouteImport } from './routes/_protected/office.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
 import { Route as ApiDailySnapshotSettingsRouteImport } from './routes/api.daily-snapshot.settings'
 import { Route as ApiDataChecksRunRouteImport } from './routes/api.data-checks.run'
+import { Route as ApiMicrosoftActionRouteImport } from './routes/api.microsoft.$action'
+import { Route as ApiMicrosoftDirectoryRouteImport } from './routes/api.microsoft.directory'
 import { Route as ApiPayrollFreezeRouteImport } from './routes/api.payroll.freeze'
 import { Route as ApiPayrollPeriodsRouteImport } from './routes/api.payroll.periods'
 import { Route as ApiPayrollReportRouteImport } from './routes/api.payroll.report'
@@ -39,6 +43,7 @@ import { Route as ApiPayrollSettingsRouteImport } from './routes/api.payroll.set
 import { Route as ApiPlaybooksIdRouteImport } from './routes/api.playbooks.$id'
 import { Route as ApiPlaybooksMetricsRouteImport } from './routes/api.playbooks.metrics'
 import { Route as ApiTrpcSplatRouteImport } from './routes/api.trpc.$'
+import { Route as MicrosoftConnectTokenRouteImport } from './routes/microsoft.connect.$token'
 import { Route as ApiPlaybooksIdRunRouteImport } from './routes/api.playbooks.$id.run'
 
 const ProtectedRoute = ProtectedRouteImport.update({
@@ -105,6 +110,11 @@ const ApiMeRoute = ApiMeRouteImport.update({
   path: '/api/me',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMicrosoftRoute = ApiMicrosoftRouteImport.update({
+  id: '/api/microsoft',
+  path: '/api/microsoft',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiOverviewRoute = ApiOverviewRouteImport.update({
   id: '/api/overview',
   path: '/api/overview',
@@ -123,6 +133,11 @@ const ApiSnapshotRoute = ApiSnapshotRouteImport.update({
 const ApiSyncRoute = ApiSyncRouteImport.update({
   id: '/api/sync',
   path: '/api/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MicrosoftApprovedRoute = MicrosoftApprovedRouteImport.update({
+  id: '/microsoft/approved',
+  path: '/microsoft/approved',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProtectedOfficeSlugRoute = ProtectedOfficeSlugRouteImport.update({
@@ -150,6 +165,16 @@ const ApiDataChecksRunRoute = ApiDataChecksRunRouteImport.update({
   id: '/run',
   path: '/run',
   getParentRoute: () => ApiDataChecksRoute,
+} as any)
+const ApiMicrosoftActionRoute = ApiMicrosoftActionRouteImport.update({
+  id: '/$action',
+  path: '/$action',
+  getParentRoute: () => ApiMicrosoftRoute,
+} as any)
+const ApiMicrosoftDirectoryRoute = ApiMicrosoftDirectoryRouteImport.update({
+  id: '/directory',
+  path: '/directory',
+  getParentRoute: () => ApiMicrosoftRoute,
 } as any)
 const ApiPayrollFreezeRoute = ApiPayrollFreezeRouteImport.update({
   id: '/api/payroll/freeze',
@@ -191,6 +216,11 @@ const ApiTrpcSplatRoute = ApiTrpcSplatRouteImport.update({
   path: '/api/trpc/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MicrosoftConnectTokenRoute = MicrosoftConnectTokenRouteImport.update({
+  id: '/microsoft/connect/$token',
+  path: '/microsoft/connect/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPlaybooksIdRunRoute = ApiPlaybooksIdRunRouteImport.update({
   id: '/run',
   path: '/run',
@@ -210,15 +240,19 @@ export interface FileRoutesByFullPath {
   '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/microsoft': typeof ApiMicrosoftRouteWithChildren
   '/api/overview': typeof ApiOverviewRoute
   '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
+  '/microsoft/approved': typeof MicrosoftApprovedRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
+  '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
   '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
   '/api/payroll/report': typeof ApiPayrollReportRoute
@@ -227,6 +261,7 @@ export interface FileRoutesByFullPath {
   '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesByTo {
@@ -241,16 +276,20 @@ export interface FileRoutesByTo {
   '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/microsoft': typeof ApiMicrosoftRouteWithChildren
   '/api/overview': typeof ApiOverviewRoute
   '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
+  '/microsoft/approved': typeof MicrosoftApprovedRoute
   '/': typeof ProtectedIndexRoute
   '/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
+  '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
   '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
   '/api/payroll/report': typeof ApiPayrollReportRoute
@@ -259,6 +298,7 @@ export interface FileRoutesByTo {
   '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRoutesById {
@@ -275,16 +315,20 @@ export interface FileRoutesById {
   '/api/data-checks': typeof ApiDataChecksRouteWithChildren
   '/api/locations': typeof ApiLocationsRoute
   '/api/me': typeof ApiMeRoute
+  '/api/microsoft': typeof ApiMicrosoftRouteWithChildren
   '/api/overview': typeof ApiOverviewRoute
   '/api/playbooks': typeof ApiPlaybooksRouteWithChildren
   '/api/snapshot': typeof ApiSnapshotRoute
   '/api/sync': typeof ApiSyncRoute
+  '/microsoft/approved': typeof MicrosoftApprovedRoute
   '/_protected/': typeof ProtectedIndexRoute
   '/_protected/office/$slug': typeof ProtectedOfficeSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/microsoft/$action': typeof ApiMicrosoftActionRoute
+  '/api/microsoft/directory': typeof ApiMicrosoftDirectoryRoute
   '/api/payroll/freeze': typeof ApiPayrollFreezeRoute
   '/api/payroll/periods': typeof ApiPayrollPeriodsRoute
   '/api/payroll/report': typeof ApiPayrollReportRoute
@@ -293,6 +337,7 @@ export interface FileRoutesById {
   '/api/playbooks/$id': typeof ApiPlaybooksIdRouteWithChildren
   '/api/playbooks/metrics': typeof ApiPlaybooksMetricsRoute
   '/api/trpc/$': typeof ApiTrpcSplatRoute
+  '/microsoft/connect/$token': typeof MicrosoftConnectTokenRoute
   '/api/playbooks/$id/run': typeof ApiPlaybooksIdRunRoute
 }
 export interface FileRouteTypes {
@@ -310,15 +355,19 @@ export interface FileRouteTypes {
     | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
+    | '/api/microsoft'
     | '/api/overview'
     | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
+    | '/microsoft/approved'
     | '/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/microsoft/$action'
+    | '/api/microsoft/directory'
     | '/api/payroll/freeze'
     | '/api/payroll/periods'
     | '/api/payroll/report'
@@ -327,6 +376,7 @@ export interface FileRouteTypes {
     | '/api/playbooks/$id'
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/microsoft/connect/$token'
     | '/api/playbooks/$id/run'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -341,16 +391,20 @@ export interface FileRouteTypes {
     | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
+    | '/api/microsoft'
     | '/api/overview'
     | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
+    | '/microsoft/approved'
     | '/'
     | '/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/microsoft/$action'
+    | '/api/microsoft/directory'
     | '/api/payroll/freeze'
     | '/api/payroll/periods'
     | '/api/payroll/report'
@@ -359,6 +413,7 @@ export interface FileRouteTypes {
     | '/api/playbooks/$id'
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/microsoft/connect/$token'
     | '/api/playbooks/$id/run'
   id:
     | '__root__'
@@ -374,16 +429,20 @@ export interface FileRouteTypes {
     | '/api/data-checks'
     | '/api/locations'
     | '/api/me'
+    | '/api/microsoft'
     | '/api/overview'
     | '/api/playbooks'
     | '/api/snapshot'
     | '/api/sync'
+    | '/microsoft/approved'
     | '/_protected/'
     | '/_protected/office/$slug'
     | '/api/auth/$'
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/microsoft/$action'
+    | '/api/microsoft/directory'
     | '/api/payroll/freeze'
     | '/api/payroll/periods'
     | '/api/payroll/report'
@@ -392,6 +451,7 @@ export interface FileRouteTypes {
     | '/api/playbooks/$id'
     | '/api/playbooks/metrics'
     | '/api/trpc/$'
+    | '/microsoft/connect/$token'
     | '/api/playbooks/$id/run'
   fileRoutesById: FileRoutesById
 }
@@ -406,10 +466,12 @@ export interface RootRouteChildren {
   ApiDataChecksRoute: typeof ApiDataChecksRouteWithChildren
   ApiLocationsRoute: typeof ApiLocationsRoute
   ApiMeRoute: typeof ApiMeRoute
+  ApiMicrosoftRoute: typeof ApiMicrosoftRouteWithChildren
   ApiOverviewRoute: typeof ApiOverviewRoute
   ApiPlaybooksRoute: typeof ApiPlaybooksRouteWithChildren
   ApiSnapshotRoute: typeof ApiSnapshotRoute
   ApiSyncRoute: typeof ApiSyncRoute
+  MicrosoftApprovedRoute: typeof MicrosoftApprovedRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronTickRoute: typeof ApiCronTickRoute
   ApiPayrollFreezeRoute: typeof ApiPayrollFreezeRoute
@@ -418,6 +480,7 @@ export interface RootRouteChildren {
   ApiPayrollReportDotcsvRoute: typeof ApiPayrollReportDotcsvRoute
   ApiPayrollSettingsRoute: typeof ApiPayrollSettingsRoute
   ApiTrpcSplatRoute: typeof ApiTrpcSplatRoute
+  MicrosoftConnectTokenRoute: typeof MicrosoftConnectTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -513,6 +576,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/microsoft': {
+      id: '/api/microsoft'
+      path: '/api/microsoft'
+      fullPath: '/api/microsoft'
+      preLoaderRoute: typeof ApiMicrosoftRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/overview': {
       id: '/api/overview'
       path: '/api/overview'
@@ -539,6 +609,13 @@ declare module '@tanstack/react-router' {
       path: '/api/sync'
       fullPath: '/api/sync'
       preLoaderRoute: typeof ApiSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/microsoft/approved': {
+      id: '/microsoft/approved'
+      path: '/microsoft/approved'
+      fullPath: '/microsoft/approved'
+      preLoaderRoute: typeof MicrosoftApprovedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_protected/office/$slug': {
@@ -575,6 +652,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/data-checks/run'
       preLoaderRoute: typeof ApiDataChecksRunRouteImport
       parentRoute: typeof ApiDataChecksRoute
+    }
+    '/api/microsoft/$action': {
+      id: '/api/microsoft/$action'
+      path: '/$action'
+      fullPath: '/api/microsoft/$action'
+      preLoaderRoute: typeof ApiMicrosoftActionRouteImport
+      parentRoute: typeof ApiMicrosoftRoute
+    }
+    '/api/microsoft/directory': {
+      id: '/api/microsoft/directory'
+      path: '/directory'
+      fullPath: '/api/microsoft/directory'
+      preLoaderRoute: typeof ApiMicrosoftDirectoryRouteImport
+      parentRoute: typeof ApiMicrosoftRoute
     }
     '/api/payroll/freeze': {
       id: '/api/payroll/freeze'
@@ -632,6 +723,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTrpcSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/microsoft/connect/$token': {
+      id: '/microsoft/connect/$token'
+      path: '/microsoft/connect/$token'
+      fullPath: '/microsoft/connect/$token'
+      preLoaderRoute: typeof MicrosoftConnectTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/playbooks/$id/run': {
       id: '/api/playbooks/$id/run'
       path: '/run'
@@ -683,6 +781,20 @@ const ApiDataChecksRouteWithChildren = ApiDataChecksRoute._addFileChildren(
   ApiDataChecksRouteChildren,
 )
 
+interface ApiMicrosoftRouteChildren {
+  ApiMicrosoftActionRoute: typeof ApiMicrosoftActionRoute
+  ApiMicrosoftDirectoryRoute: typeof ApiMicrosoftDirectoryRoute
+}
+
+const ApiMicrosoftRouteChildren: ApiMicrosoftRouteChildren = {
+  ApiMicrosoftActionRoute: ApiMicrosoftActionRoute,
+  ApiMicrosoftDirectoryRoute: ApiMicrosoftDirectoryRoute,
+}
+
+const ApiMicrosoftRouteWithChildren = ApiMicrosoftRoute._addFileChildren(
+  ApiMicrosoftRouteChildren,
+)
+
 interface ApiPlaybooksIdRouteChildren {
   ApiPlaybooksIdRunRoute: typeof ApiPlaybooksIdRunRoute
 }
@@ -720,10 +832,12 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDataChecksRoute: ApiDataChecksRouteWithChildren,
   ApiLocationsRoute: ApiLocationsRoute,
   ApiMeRoute: ApiMeRoute,
+  ApiMicrosoftRoute: ApiMicrosoftRouteWithChildren,
   ApiOverviewRoute: ApiOverviewRoute,
   ApiPlaybooksRoute: ApiPlaybooksRouteWithChildren,
   ApiSnapshotRoute: ApiSnapshotRoute,
   ApiSyncRoute: ApiSyncRoute,
+  MicrosoftApprovedRoute: MicrosoftApprovedRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronTickRoute: ApiCronTickRoute,
   ApiPayrollFreezeRoute: ApiPayrollFreezeRoute,
@@ -732,6 +846,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPayrollReportDotcsvRoute: ApiPayrollReportDotcsvRoute,
   ApiPayrollSettingsRoute: ApiPayrollSettingsRoute,
   ApiTrpcSplatRoute: ApiTrpcSplatRoute,
+  MicrosoftConnectTokenRoute: MicrosoftConnectTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -94,6 +94,14 @@ export const opsTick = createServerOnlyFn(async (reason: string) => {
     const { report } = getConfig();
     if (report.production && report.errors.length)
       throw new Error("configuration invalid; report operations paused");
+    // Microsoft 365 directory upkeep (independent of Open Dental; failures are recorded, not thrown).
+    try {
+      const { getMsDeps } = await import("@/server/ms/runtime");
+      const { msTick } = await import("@/server/ms/service");
+      await msTick(await getMsDeps());
+    } catch (e) {
+      console.error(`[ms] tick failed: ${(e as Error).message}`);
+    }
     const deps = await getOpsDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
     const { opsStep } = await import("@/server/stage4/ops");

@@ -1,4 +1,5 @@
 import { REPORT_INT_SETTINGS } from "@/lib/reportSettings";
+import { MS_INT_SETTINGS } from "@/lib/msSettings";
 import { STAGE4_INT_SETTINGS } from "@/lib/stage4Settings";
 import { SYNC_INT_SETTINGS } from "@/lib/syncSettings";
 
@@ -11,7 +12,7 @@ export type ManifestEntry = {
   feature: string;
   afterChange: string;
   stage1: "used" | "replaced" | "reserved";
-  intro?: "stage1" | "stage2" | "stage3" | "stage4";
+  intro?: "stage1" | "stage2" | "stage3" | "stage4" | "stage5";
 };
 
 const SYNC_PURPOSE: Record<string, string> = {
@@ -425,5 +426,79 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     afterChange: "Restart",
     stage1: "used" as const,
     intro: "stage4" as const,
+  })),
+  ...(
+    [
+      [
+        "MS_CLIENT_ID",
+        "Microsoft 365 application (client) ID",
+        false,
+        "(empty = Microsoft 365 not configured)",
+        "GUID from the app registration",
+      ],
+      [
+        "MS_CLIENT_SECRET",
+        "Microsoft 365 application client secret",
+        true,
+        "(empty = Microsoft 365 not configured)",
+        "client secret value; also keys refresh-token encryption",
+      ],
+      [
+        "MS_TENANT_ID",
+        "Pin one testing tenant; disables organization switching",
+        false,
+        "(empty = any organization)",
+        "tenant GUID",
+      ],
+      [
+        "MS_LINK_AUTHORITY",
+        "Sign-in authority for mailbox and approval links",
+        false,
+        "organizations",
+        "organizations or common",
+      ],
+      [
+        "EMAIL_ADMINS",
+        "Platform accounts allowed to connect the organization and choose shared mailboxes",
+        false,
+        "(empty = none)",
+        "comma-separated platform emails/identifiers",
+      ],
+      [
+        "MS_LOGIN_URL",
+        "Test override for the Microsoft sign-in endpoint (ignored in production)",
+        false,
+        "https://login.microsoftonline.com",
+        "absolute URL; tests only",
+      ],
+      [
+        "MS_GRAPH_URL",
+        "Test override for Microsoft Graph (ignored in production)",
+        false,
+        "https://graph.microsoft.com/v1.0",
+        "absolute URL; tests only",
+      ],
+    ] as const
+  ).map(([name, purpose, secret, def, validation]) => ({
+    name,
+    purpose,
+    secret,
+    default: def,
+    validation,
+    feature: "Microsoft 365",
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage5" as const,
+  })),
+  ...Object.values(MS_INT_SETTINGS).map((v) => ({
+    name: v.env,
+    purpose: v.purpose,
+    secret: false,
+    default: String(v.def),
+    validation: `whole number ${v.min}–${v.max}`,
+    feature: "Microsoft 365",
+    afterChange: "Restart",
+    stage1: "used" as const,
+    intro: "stage5" as const,
   })),
 ];

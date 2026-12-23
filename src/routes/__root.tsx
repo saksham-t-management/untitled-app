@@ -43,7 +43,10 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
     if (
       location.pathname === "/iframe-auth" ||
       location.pathname === "/healthz" ||
-      location.pathname.startsWith("/api")
+      location.pathname.startsWith("/api") ||
+      // Public Microsoft approval pages (server handlers; tokens/flows checked there).
+      location.pathname === "/microsoft/approved" ||
+      location.pathname.startsWith("/microsoft/connect/")
     ) {
       return;
     }

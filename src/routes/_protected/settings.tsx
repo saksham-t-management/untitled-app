@@ -8,6 +8,7 @@ import {
   useAppState,
   validateRangeSearch,
 } from "@/components/tm/shell";
+import { MicrosoftPanel } from "@/components/tm/microsoft";
 import { DataChecksPanel } from "@/components/tm/stage4";
 import {
   PayrollSettingsPanel,
@@ -69,6 +70,7 @@ function SettingsPage() {
           </ul>
         </Panel>
       )}
+      <MicrosoftPanel />
       <PlaybooksPanel offices={officeList} />
       <SnapshotSettingsPanel offices={officeList} />
       <PayrollSettingsPanel />
