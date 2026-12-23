@@ -135,15 +135,19 @@ export function retainedMonths(today: string, retainYears: number): string[] {
   return monthsBetween(`${y}-01`, monthOf(today));
 }
 
-/** Fetch one month (through today for the current month) and aggregate. */
+/**
+ * Fetch one whole month and aggregate. Later-dated completed entries are kept
+ * (projected production uses the whole month); range reads stop at their own end.
+ */
 export async function fetchLedgerMonth(
   client: OdClient,
   m: string,
   today: string,
   maxPages: number,
 ) {
+  void today;
   const { first, last } = monthBounds(m);
-  const to = last < today ? last : today;
+  const to = last;
   const stats = { splits: 0 };
   const q = (k: keyof typeof LEDGER_SQL) =>
     querySplitting(client, LEDGER_SQL[k], first, to, maxPages, stats);
@@ -465,11 +469,15 @@ export async function refreshLedger(
   today: string,
   now: Date,
   s: ReportSettings,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; months?: string[] } = {},
 ) {
-  const months = opts.force
+  const keep = new Set(retainedMonths(today, s.ledgerRetainYears));
+  const requested = (opts.months ?? []).filter((m) => keep.has(m));
+  const base = opts.force
     ? retainedMonths(today, s.ledgerRetainYears).reverse()
     : dueMonths(await ledgerMonths(db, office), today, now, s);
+  // Explicitly requested months (e.g. a payroll period) refresh regardless of interval.
+  const months = [...new Set([...requested, ...base])];
   const result = {
     refreshed: [] as string[],
     failed: [] as Array<{ month: string; error: string }>,

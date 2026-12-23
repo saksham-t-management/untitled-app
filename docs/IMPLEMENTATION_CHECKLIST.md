@@ -3,8 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Awaiting secrets** · **Live-verified** · **Blocked** (platform constraint).
 Nothing is **Live-verified**. No Open Dental credentials have been supplied.
 
-Test run (stage 4): 26 test files, 256 tests passing (207 from stages 1–3, all retained, + 49 new Stage 4 tests in 4 files). Typecheck clean (`tsc --noEmit`); Biome clean for every Stage 4 file. Screens were not checked in a browser: this sandbox has no Chromium (Playwright reports it missing). Every changed page and component compiles in the dev server without import-protection errors; all 14 new API routes answer 401 when signed out and 405 for wrong methods. Database tests run in a throw-away Postgres schema (`tm_test_*`), created and dropped per run. Stage 4 adds a synthetic Open Dental made of throw-away Postgres schemas (`tm_od_*`): ShortQuery text is checked by the production read-only guard and then executed there, so the real SQL is exercised. Email tests use an isolated SMTP capture service on 127.0.0.1; no message is sent to a real recipient.
+Test run (stage 4 review fixes): 27 test files, 261 tests passing (256 from stages 1–4, all retained, + 5 regression tests in `src/server/stage4/__tests__/stage4Fixes.test.ts`). Each of the 5 new tests was confirmed to fail on the pre-fix code. Database-backed tests need a longer per-test timeout in this sandbox (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`); with the 5 s default, slow database round-trips time out here both before and after these fixes. Biome clean for every changed file. `tsc --noEmit` reports only the platform's visual-editor config (`ve.vite.config.ts`), which is not app code.
 
+Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
 
 ## Stage 1 — foundation
@@ -201,6 +202,20 @@ All endpoints implemented with the shared viewer/domain/configuration checks; mu
 `GET /api/daily-snapshot?date=&live=1`, `GET /api/daily-snapshot.pdf?date=&live=1`, `GET/PUT /api/daily-snapshot/settings`, `GET /api/payroll/periods`, `GET/PUT /api/payroll/settings`, `GET /api/payroll/report`, `GET /api/payroll/report.csv`, `POST /api/payroll/freeze`, `GET /api/playbooks/metrics`, `GET/POST /api/playbooks`, `PUT/DELETE /api/playbooks/:id`, `POST /api/playbooks/:id/run`, `GET /api/data-checks`, `POST /api/data-checks/run?kind=report|copy`.
 
 Settings page, `.env.example` and the manifest now include SMTP_* (no longer “reserved”), DATA_ALERT_EMAILS, DATA_CHECKS, REPORT_CHECK_TIME, COPY_CHECK_TIME, COPY_CHECK_DAYS, SNAPSHOT_PREP_*, SNAPSHOT_CUTOFF_*, SNAPSHOT_FALLBACK_READ_MINUTES, NEW_PATIENTS_*, PRIOR_YEAR_*, SCHEDULED_PRODUCTION_MINUTES, PAYROLL_FREEZE_*, MORNING_SCHEDULE_RETRY_SECONDS, PLAYBOOK_SEND_*. Existing LEDGER_* settings are reused (no duplicate ledger variables). Invalid values are startup errors; SMTP gaps are warnings.
+
+### Stage 4 — review fixes
+
+| Finding | Fix | Status |
+|---|---|---|
+| A cutoff captured late (e.g. Dec 23's on Dec 24) replaced the shared ledger month and new-patient cache with figures through the reporting date, dropping newer days | The cutoff refresh reads through the actual current practice day (never earlier than the reporting date), so the shared ledger month and new-patient days keep all newer coverage and the new-patient cache records the later `through` date. The saved sheet still reads figures only through its reporting date | Implemented · Controlled-tested |
+| Projected production added scheduled work to completed production through today only | Ledger months are now fetched and stored whole (later-dated completed entries included); range reads still stop at their own end, so MTD and daily figures are unchanged. Projected = completed production across the whole month (same production + adjustments + write-off basis as MTD) + qualifying scheduled work, as in the original. Without the ledger, the month-to-date figure is the best available and is used | Implemented · Controlled-tested |
+| Morning production counted every procedure attached to an appointment | Only procedure statuses 1 (treatment planned) and 2 (complete) are read (`ProcStatus IN (1, 2)`) and counted, in appointment, provider and office totals and in the listed procedures | Implemented · Controlled-tested |
+| An empty office plus an unreadable office skipped the morning email and alert | A scheduled send is skipped only when every selected office was read successfully and all are empty. Otherwise the PDF (with the unavailable-office page) and the technical alert are sent. Run now still always sends | Implemented · Controlled-tested |
+| Payroll refresh jobs ignored their requested months | Freeze preparation and the post-period refresh both pass the period's months; the ledger worker forwards them, and those months are refreshed even when their normal cache interval has not expired (retained months only), alongside any months that are due anyway | Implemented · Controlled-tested |
+
+Regression tests: next-day cutoff recovery keeps Dec 24's ledger and new-patient data while the saved Dec 23 sheet shows only Dec 23; whole-month projected production including a later-dated completed entry; a $100 treatment-planned plus $900 status-3 procedure counts as $100; a mixed empty/unreachable morning send produces the email, the unavailable page and the alert, while an all-read, all-empty selection is still skipped; payroll preparation queues and refreshes its month although that month was just fetched.
+
+Note: ledger months stored before this change cover only through their fetch day; each is refetched whole at its next regular refresh.
 
 ### Stage 4 tests (controlled)
 

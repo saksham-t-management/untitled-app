@@ -414,7 +414,7 @@ export async function advanceFreezes(deps: OpsDeps) {
         await deps.tasks.enqueue(
           "ledger",
           o.slug,
-          { reason: `payroll freeze preparation ${p.key}` },
+          { reason: `payroll freeze preparation ${p.key}`, months },
           25,
         );
       await writeSetting(

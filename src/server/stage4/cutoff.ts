@@ -213,14 +213,21 @@ export async function advanceCutoffs(deps: OpsDeps) {
   return actions;
 }
 
-/** Refresh one office's cutoff figures directly (ledger month, new patients, scheduled). */
+/**
+ * Refresh one office's cutoff figures directly (ledger month, new patients,
+ * scheduled). Reads run through the actual current day, so a late capture
+ * never shrinks the shared cache below coverage it already had; the saved
+ * sheet still only reads figures through the reporting date.
+ */
 async function refreshOfficeAtCutoff(deps: OpsDeps, o: Office, date: string) {
   const client = clientFor(deps, o);
   const month = monthOf(date);
+  const today = practiceClock(nowOf(deps), deps.tz).date;
+  const through = today > date ? today : date;
   const data = await fetchLedgerMonth(
     client,
     month,
-    date,
+    through,
     deps.report.ledgerMaxPages,
   );
   await storeLedgerMonth(deps.db, o.slug, month, data);
@@ -229,7 +236,7 @@ async function refreshOfficeAtCutoff(deps: OpsDeps, o: Office, date: string) {
     client,
     o.slug,
     [month],
-    date,
+    through,
     deps.report,
   );
   if (np.failed.length) throw new Error("new-patient recount failed");

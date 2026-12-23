@@ -57,7 +57,7 @@ export const S4_SQL = {
   appointments: (date: string) =>
     `SELECT a.AptNum AS id, a.Op AS op, a.AptDateTime AS aptat, LENGTH(a.Pattern) AS slots, a.AptStatus AS status, a.ProvNum AS prov, a.ProvHyg AS hyg, a.IsHygiene AS ishyg, a.ColorOverride AS color, a.ProcDescript AS descr, p.FName AS fname, LEFT(p.LName, 1) AS li FROM appointment a LEFT JOIN patient p ON p.PatNum = a.PatNum WHERE a.AptStatus IN (1, 2, 4) AND a.AptDateTime >= ${lit(date)} AND a.AptDateTime < ${lit(nextDay(date))} ORDER BY a.AptDateTime, a.AptNum`,
   apptProcs: (aptNums: number[]) =>
-    `SELECT pl.ProcNum AS id, pl.AptNum AS apt, pl.ProvNum AS prov, pl.ProcStatus AS st, pl.ProcFee * (pl.UnitQty + pl.BaseUnits) AS fee, pc.AbbrDesc AS abbr, pc.ProcCode AS code FROM procedurelog pl LEFT JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum WHERE pl.AptNum IN (${ints(aptNums)}) ORDER BY pl.AptNum, pl.ProcNum`,
+    `SELECT pl.ProcNum AS id, pl.AptNum AS apt, pl.ProvNum AS prov, pl.ProcStatus AS st, pl.ProcFee * (pl.UnitQty + pl.BaseUnits) AS fee, pc.AbbrDesc AS abbr, pc.ProcCode AS code FROM procedurelog pl LEFT JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum WHERE pl.AptNum IN (${ints(aptNums)}) AND pl.ProcStatus IN (1, 2) ORDER BY pl.AptNum, pl.ProcNum`,
   /** Estimated (6, 8) or actual (0, 1, 4, 7) insurance write-offs per procedure. */
   apptWriteoffs: (aptNums: number[]) =>
     `SELECT cp.ProcNum AS proc, SUM(CASE WHEN cp.Status IN (6, 8) THEN (CASE WHEN cp.WriteOffEstOverride >= 0 THEN cp.WriteOffEstOverride WHEN cp.WriteOffEst > 0 THEN cp.WriteOffEst ELSE 0 END) ELSE cp.WriteOff END) AS wo FROM claimproc cp INNER JOIN procedurelog pl ON pl.ProcNum = cp.ProcNum WHERE pl.AptNum IN (${ints(aptNums)}) AND cp.Status IN (0, 1, 4, 6, 7, 8) GROUP BY cp.ProcNum ORDER BY proc`,

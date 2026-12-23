@@ -172,7 +172,10 @@ export function buildSchedule(x: {
   const byProv = new Map(providers.map((p) => [p.id, p]));
   const totals = new Map<number, number>();
   const apptProcs = new Map<number, Row[]>();
+  // Only treatment-planned (1) and complete (2) procedures count, as in the original.
   for (const p of x.procs) {
+    const st = num(p.st);
+    if (st !== 1 && st !== 2) continue;
     const a = num(p.apt);
     apptProcs.set(a, [...(apptProcs.get(a) ?? []), p]);
   }

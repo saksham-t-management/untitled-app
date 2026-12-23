@@ -108,6 +108,27 @@ export type Financials = {
 };
 
 /** Production = provider-report Tot Prod; collections = patient splits + insurance checks by CheckDate. */
+/**
+ * Completed production across the whole month (including later-dated completed
+ * entries), as the original Projected column uses. Ledger months are fetched
+ * whole; without the ledger the month-to-date figure is the best available.
+ */
+async function wholeMonthProduction(
+  db: Db,
+  office: string,
+  month: string,
+  mtd: Financials,
+  rs: ReportSettings,
+): Promise<number | null> {
+  if (mtd.production === null) return null;
+  if (mtd.source !== "ledger" || !rs.ledgerEnabled) return mtd.production;
+  const { first, last } = monthBounds(month);
+  const { days } = await readLedger(db, office, { from: first, to: last });
+  return round2(
+    days.reduce((s, d) => s + d.production + d.adjustments + d.writeoff, 0),
+  );
+}
+
 export async function officeFinancials(
   db: Db,
   office: string,
@@ -308,8 +329,9 @@ export async function officeRow(
     const net = sc?.fetchedAt
       ? Number((sc.data as { net?: number })?.net)
       : null;
-    if (net !== null && Number.isFinite(net) && mtd.production !== null) {
-      row.projected = round2(mtd.production + net);
+    const whole = await wholeMonthProduction(i.db, o.slug, month, mtd, i.rs);
+    if (net !== null && Number.isFinite(net) && whole !== null) {
+      row.projected = round2(whole + net);
       row.sourceTimes.scheduled = sc?.fetchedAt ?? null;
     } else
       reasons.push(

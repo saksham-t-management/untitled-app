@@ -142,7 +142,7 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
       today,
       now,
       deps.report,
-      { force: t.payload.force },
+      { force: t.payload.force, months: t.payload.months },
     );
   }
   if (t.kind === "np" || t.kind === "prior" || t.kind === "sched") {

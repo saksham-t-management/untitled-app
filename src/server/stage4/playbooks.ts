@@ -658,8 +658,13 @@ async function composeMorning(
   }
   const read = results.filter((r) => r.ok);
   const appts = read.reduce((s, r) => s + (r.schedule?.appts.length ?? 0), 0);
-  if (!payload.manual && read.length > 0 && appts === 0)
-    return { skip: "No appointments in any successfully read office" };
+  if (
+    !payload.manual &&
+    results.length > 0 &&
+    read.length === results.length &&
+    appts === 0
+  )
+    return { skip: "No appointments in any selected office" };
   const failed = results.filter((r) => !r.ok);
   const pdf = renderMorningPdf(date, results);
   const artifactId = await insertArtifact(deps.db, {
