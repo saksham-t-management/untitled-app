@@ -3,7 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (stage 5E, final): 35 test files, **331 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`; database tests need the longer timeout here because each statement round-trips to managed Postgres). Production build (`bun run build`) succeeds. `tsc --noEmit`: only 2 errors, both in the platform's visual-editor config `ve.vite.config.ts` (not app code). `bun run check` (Biome): 11 formatting errors, all in platform-scaffolded files (`src/components/rbac/Can.tsx`, `src/hooks/useCan.ts`, `useRbac.ts`, `useRbac.test.tsx`, `useRoles.ts`, `src/server/db/guard-rbac-schema.ts`, `seed-roles.ts`, `seed-roles.test.ts`, `src/server/rbac/check.ts`, `check.test.ts`, `vite.config.ts`). Evidence they are platform-owned: the same 11 errors appear with every app change stashed, and these files are kept identical to `/base` by scaffold-sync tests, so reformatting them would break those tests. Every app-authored file is Biome clean.
+Test run (Update 1): 37 test files, **342 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`; database tests need the longer timeout because each statement round-trips to managed Postgres — with the 5 s default, 12 database tests in `ms.test.ts`/`mail.test.ts` already timed out before this update). `tsc --noEmit`: only the 2 known errors in the platform's `ve.vite.config.ts`. `bun run build` was not run (not requested).
+
+Previous run (stage 5E, final): 35 test files, **331 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`; database tests need the longer timeout here because each statement round-trips to managed Postgres). Production build (`bun run build`) succeeds. `tsc --noEmit`: only 2 errors, both in the platform's visual-editor config `ve.vite.config.ts` (not app code). `bun run check` (Biome): 11 formatting errors, all in platform-scaffolded files (`src/components/rbac/Can.tsx`, `src/hooks/useCan.ts`, `useRbac.ts`, `useRbac.test.tsx`, `useRoles.ts`, `src/server/db/guard-rbac-schema.ts`, `seed-roles.ts`, `seed-roles.test.ts`, `src/server/rbac/check.ts`, `check.test.ts`, `vite.config.ts`). Evidence they are platform-owned: the same 11 errors appear with every app change stashed, and these files are kept identical to `/base` by scaffold-sync tests, so reformatting them would break those tests. Every app-authored file is Biome clean.
 
 Previous run (stage 5D): 33 files, 324 tests.
 Previous run (stage 5C): 32 files, 310 tests.
@@ -13,6 +15,27 @@ Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from 
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
+
+## Update 1 — personal mailboxes only (organization feature removed)
+
+Supersedes the Stage 5B/5C requirements for organization connections, shared-mailbox selection and directory synchronization (rows in the Stage 5B/5C sections below that describe those features are **historical**). Nothing here is Live- or Browser-tested.
+
+| Requirement | Code | Tests (run, passing) | Implemented | Controlled-tested |
+|---|---|---|---|---|
+| Every mailbox is connected by its owner with delegated authorization (`openid profile email offline_access User.Read Mail.Read`); PKCE, OIDC validation, refresh rotation, reconnect and disconnect kept | `identity.ts`, `service.ts` | `ms.test.ts`, `retire.test.ts` | Yes | Yes |
+| Removed: Connect/disconnect organization, organization approval links, directory search/selection, shared mailboxes, directory refresh, client-credentials tokens, `/.default` consent, `/users/<id>` mail reads | `apiMs.ts`, `service.ts`, `mail.ts`, `identity.ts`, `pages.ts`, `microsoft.tsx` | `retire.test.ts`, `guardsMs.test.ts`, `integration5e.test.ts` (no `client_credentials`/`/.default`/`adminconsent`/`appToken` in server code) | Yes | Yes |
+| Obsolete endpoints (`org-start`, `org-disconnect`, `mailbox-add`, `mailbox-remove`, `/api/microsoft/directory`, invite `org_consent`) answer **410** with `code: "removed"`, before any work; old org-consent callbacks return "Feature removed" (410) without consuming the flow or requesting tokens; old org links show "no longer offered" | `REMOVED_ACTIONS`, `featureRemovedResponse`, `completeCallback`, `readInvitation` | `retire.test.ts` (zero upstream requests, flow unchanged) | Yes | Yes |
+| Central enforcement: token requests only for delegated grants with the delegated scopes; Graph `GET` only under `/me`; mail gateway opens only active personal mailboxes with an owner and validates continuations as `/me` (or Graph's own-account form) Inbox delta only; background sync refuses nonpersonal mailboxes before any request | `tokenRequest`, `isOwnGraphUrl`, `openMailbox`, `validContinuation`, `mailRead`, `dueMailboxes` | `retire.test.ts`, `mail.test.ts` | Yes | Yes |
+| Visibility predicate is personal + owner only (no administrator exception); excludes former organization rows by kind, so they are unreadable before, during and after retirement — inbox list/search/count/detail/state, Settings status, all three assistant email tools and saved-chat context | `visibleMailboxSql` (used by `email.ts`, `service.ts`, `assistant/tools.ts`, `assistant/chat.ts`) | `retire.test.ts` (before/after), `assistant.test.ts` | Yes | Yes |
+| Email administrators: personal connection/status metadata, Check now and disconnect; never message contents | `msStatus`, `disconnectPersonal`, `requestMailboxCheck` | `retire.test.ts`, `ms.test.ts` | Yes | Yes |
+| Idempotent retirement at startup (mail lane boot, even without Microsoft credentials, once per process): organization mailboxes → `retired` and sync cursors cleared; queued/running `msdir` and organization `mail` jobs cancelled; directory job unscheduled; open org-consent invitations expired; unfinished org flows consumed; organization connections → `retired`; one `organization_feature_retired` activity entry ever. Messages, read audit, directory copy and activity are kept as inaccessible archives; personal mailboxes, tokens and cursors untouched; re-run changes nothing | `src/server/ms/retire.ts`, `mailTick`, `mailLaneTick` | `retire.test.ts` (counts, snapshot equality on re-run, personal rows unchanged) | Yes | Yes |
+| Personal synchronization continues normally after retirement; stale directory jobs are never claimed (`msdir` no longer a mail-lane kind) | `mail.ts` | `retire.test.ts`, `mail.test.ts` | Yes | Yes |
+| `MS_TENANT_ID` deprecated (no organization/application effect; if set only restricts personal sign-in to that tenant; warning shown); `DIRECTORY_REFRESH_HOURS` obsolete (ignored, schedules nothing, warning shown); Settings card and manifest updated | `msSettings.ts`, `manifest.ts`, `microsoft.tsx` | `retire.test.ts`, `ms.test.ts` | Yes | Yes |
+| No schema migration needed (status values are text); database not reset; no client-data migration or production cutover performed | — | `drizzle-kit generate`: no changes | Yes | n/a |
+
+Tests changed: new `src/server/ms/__tests__/retire.test.ts` (10). `ms.test.ts`, `mail.test.ts` and `assistant.test.ts` previously created organization connections/shared mailboxes; those fixtures now use a second **personal** mailbox (or a legacy organization row, to prove it is unreadable), and the organization-only assertions were replaced by "removed" assertions. `guardsMs.test.ts`/`integration5e.test.ts` now treat `/api/microsoft/directory` as a documented 410 endpoint.
+
+Not done (by instruction): Update 2; client-data migration; production cutover.
 
 ## Final functionality matrix (Stage 5E)
 
@@ -33,7 +56,7 @@ Across all rows: **Browser-tested = pending** (Playwright reports Chromium missi
 | 10 | Scheduled report types, creator + extras, manual runs, delivery history, technical alerts | `src/server/stage4/playbooks.ts`, `mail.ts`, `ops.ts` | `delivery.test.ts` (SMTP capture service only) | Yes | Yes | Pending | No | No real mail server used |
 | 11 | Morning PDF: operatory headers/colours, gross/net, appointment-based provider totals, broad blockouts, overlaps, unavailable offices, `[INCOMPLETE]` | `src/server/stage4/morning.ts`, `playbooks.ts` | `delivery.test.ts`, `stage5a.test.ts`, `stage4Fixes.test.ts`, `samples.test.ts` | Yes | Yes | PDF inspected | No | — |
 | 12 | Exact original QR62314 execution/parsing; copy checks | `src/server/reports/qr62314.ts`, `sql/qr62314.sql`, `src/server/stage4/checks.ts` | `qr62314.test.ts` (checksum, unnamed/base64/formatted/percent columns, retries), `delivery.test.ts` (emulated execution, copy check) | Yes | Yes (against a Postgres emulation of the script) | n/a | No | Whether Open Dental's ShortQuery accepts the multi-statement script, and the exact renamed column keys, are unverified |
-| 13 | Microsoft personal and organization connections, both approval-link purposes, directory selection, reconnect/disconnect | `src/server/ms/identity.ts`, `service.ts`, `src/services/apiMs.ts`, `/microsoft/*`, `src/components/tm/microsoft.tsx` | `ms.test.ts`, `guardsMs.test.ts`, `integration5e.test.ts` | Yes | Yes (simulated identity/Graph) | Pending | No | No Microsoft auth library installed: protocol implemented with `jose`; refresh tokens keyed from MS_CLIENT_SECRET |
+| 13 | Microsoft personal connections, delegated approval link, reconnect/disconnect (organization connections, organization links and directory selection removed in Update 1) | `src/server/ms/identity.ts`, `service.ts`, `src/services/apiMs.ts`, `/microsoft/*`, `src/components/tm/microsoft.tsx` | `ms.test.ts`, `guardsMs.test.ts`, `integration5e.test.ts` | Yes | Yes (simulated identity/Graph) | Pending | No | No Microsoft auth library installed: protocol implemented with `jose`; refresh tokens keyed from MS_CLIENT_SECRET |
 | 14 | Durable background Inbox sync, retained messages, visibility, freshness | `src/server/ms/mail.ts`, `runtime.ts` | `mail.test.ts` | Yes | Yes (simulated Graph) | n/a | No | Quoted-history detection is heuristic |
 | 15 | Inbox search/reader/quoted history; responsive navigation | `src/components/tm/email.tsx`, `src/server/ms/email.ts`, `/email` | `mail.test.ts` (server paths, zero Graph calls) | Yes | Server side only | Pending | No | UI compiles and builds; not viewed |
 | 16 | Five assistant tools, patient index, fixed-field patient records, private streamed chat, original policy | `src/server/assistant/*`, `src/components/tm/assistant.tsx` | `assistant.test.ts`, `guardsMs.test.ts` | Yes | Yes (simulated model) | Pending | **Unavailable** until `@anthropic-ai/sdk` is installed and ANTHROPIC_API_KEY set | Model `claude-opus-5-5` and `output_config.effort` unconfirmed |
@@ -58,7 +81,7 @@ Across all rows: **Browser-tested = pending** (Playwright reports Chromium missi
 4. **Microsoft authentication library**: none installed (MSAL unavailable); authorization code + PKCE + OIDC implemented directly with `jose` token verification.
 5. **QR62314 on a live server**: the exact script runs through a trusted path, but whether Open Dental's ShortQuery endpoint accepts a multi-statement script, and how it names repeated unnamed columns, is unverified. Provider code counts are stored, not compared (no application equivalent).
 6. **Token key coupling**: rotating MS_CLIENT_SECRET makes every personal mailbox "Reconnect required".
-7. **Organization disconnect**: stops use in the app; withdrawing the consent itself must be done in Microsoft Entra.
+7. **Former organization consent** (Update 1): the app no longer uses it, but any application consent granted earlier still exists in the customer's Microsoft Entra tenant until an administrator removes it there.
 8. **Email**: Inbox folder only (other folders are not read), as specified; quoted-history detection is pattern based; attachments are flagged, not read.
 9. **Phone matching**: last 7–10 digits (original behaviour), so different numbers sharing those digits can both match.
 10. **Message↔patient index table** (`ms_patient_index`) exists but is not populated; the assistant matches patients on demand instead.
@@ -83,23 +106,22 @@ All settings are server-side environment variables; changes take effect after re
 |---|---|---|
 | `MS_CLIENT_ID` | Application (client) ID | — (Not configured) |
 | `MS_CLIENT_SECRET` | Client secret value (also keys refresh-token encryption) | — |
-| `MS_TENANT_ID` | Optional: pin one tenant (GUID); disables organization switching | any organization |
+| `MS_TENANT_ID` | **Deprecated** (Update 1): no longer activates an organization connection or application authorization; if set, only restricts personal sign-in to that tenant | any organization |
 | `MS_LINK_AUTHORITY` | `organizations` or `common` | `organizations` |
-| `EMAIL_ADMINS` | Comma-separated platform account emails allowed to manage the organization connection and shared mailboxes | none |
+| `EMAIL_ADMINS` | Comma-separated platform account emails that may view personal mailbox connection status, queue checks and disconnect mailboxes — never read other people's mail | none |
 | `MAIL_POLL_SECONDS` | Mailbox poll interval | 60 |
 | `MAIL_BACKFILL_DAYS` | First-import window | 30 |
-| `DIRECTORY_REFRESH_HOURS` | Directory refresh interval | 6 |
+| `DIRECTORY_REFRESH_HOURS` | **Obsolete** (Update 1): ignored; schedules nothing | — |
 | `MS_LOGIN_URL`, `MS_GRAPH_URL` | **Test-only** endpoint overrides; ignored (with a warning) in production | Microsoft endpoints |
 
 Microsoft app registration (Microsoft Entra ID → App registrations):
-1. Supported account types: accounts in any organizational directory (or single tenant, then set `MS_TENANT_ID`).
+1. Supported account types: accounts in any organizational directory.
 2. Redirect URI (platform "Web"): **`<PUBLIC_URL>/microsoft/approved`** — exactly, for example `https://tm.example.com/microsoft/approved`.
 3. Certificates & secrets: create a client secret; set `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
 4. API permissions, Microsoft Graph:
    - Delegated (personal mailboxes): `openid`, `profile`, `email`, `offline_access`, `User.Read`, `Mail.Read`.
-   - Application (organization/shared mailboxes): `User.ReadBasic.All`, `Mail.Read` — granted through the in-app organization approval (admin consent with `/.default`).
+   - **No application permissions.** Remove any previously added application `User.ReadBasic.All` / `Mail.Read` permissions and revoke their admin consent (Update 1).
    - Do **not** add send/write permissions; the app never uses them.
-5. Optionally restrict application mail access with an Exchange application access policy to the chosen shared mailboxes.
 
 ### Email assistant (optional)
 | Setting | Purpose | Default |
@@ -117,7 +139,7 @@ Also run a package install so `@anthropic-ai/sdk` (listed in `package.json`) is 
 - Background lanes start at server boot (after `SYNC_BOOT_DELAY_SECONDS`): dental sync, reports, operations (cutoffs/deliveries/freezes/checks), mail, patient index. The external cron call wakes all of them. Page and assistant reads use stored data only.
 - Logs contain error classes, statuses and counts only — never tokens, secrets, message bodies, SQL parameters or database URLs.
 - Database: `bun run db:migrate` applies migrations; `bun run db:status` lists tables. Migrations 0006–0008 add the Microsoft, mail and assistant tables.
-- After credentials are added: verify one office sync, the QR62314 reconciliation, one Microsoft personal connection and organization approval, one mailbox import, an assistant question, and one SMTP delivery — none of these has been live-tested yet.
+- After credentials are added: verify one office sync, the QR62314 reconciliation, one Microsoft personal connection, one mailbox import, an assistant question, and one SMTP delivery — none of these has been live-tested yet.
 
 ## Stage 1 — foundation
 

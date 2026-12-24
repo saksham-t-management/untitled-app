@@ -16,7 +16,10 @@ import {
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 const created = () => ts("created_at").notNull().defaultNow();
 
-/** The organization (tenant) connected with application consent. One active row at a time. */
+/**
+ * RETIRED (Update 1): former organization (application consent) connections.
+ * Kept as archival evidence only; never read at runtime.
+ */
 export const msOrgConnections = pgTable(
   "ms_org_connections",
   {
@@ -24,7 +27,7 @@ export const msOrgConnections = pgTable(
     tenantId: text("tenant_id").notNull(),
     displayName: text("display_name"),
     status: text("status")
-      .$type<"connected" | "disconnected" | "error">()
+      .$type<"connected" | "disconnected" | "error" | "retired">()
       .notNull(),
     connectedBy: text("connected_by").notNull(),
     connectedAt: ts("connected_at").notNull().defaultNow(),
@@ -87,7 +90,7 @@ export const msOauthFlows = pgTable(
   ],
 );
 
-/** Directory people read in the background with application permissions. */
+/** RETIRED (Update 1): former directory copy. Archival only; never read or refreshed. */
 export const msDirectoryPeople = pgTable(
   "ms_directory_people",
   {
@@ -107,7 +110,8 @@ export const msDirectoryPeople = pgTable(
 );
 
 /**
- * Mailboxes. Identity is durable: a reconnect reuses the row for the same
+ * Mailboxes. Only kind 'personal' is live; legacy 'organization' rows are
+ * retired archives that no runtime query can see. Identity is durable: a reconnect reuses the row for the same
  * owner + account; a personal mailbox never becomes an organization mailbox,
  * and private rows are never reassigned to another owner.
  */
@@ -123,7 +127,9 @@ export const msMailboxes = pgTable(
     /** Platform identifier of the owner (personal mailboxes only). */
     owner: text("owner"),
     status: text("status")
-      .$type<"active" | "reconnect_required" | "disconnected" | "removed">()
+      .$type<
+        "active" | "reconnect_required" | "disconnected" | "removed" | "retired"
+      >()
       .notNull(),
     addedBy: text("added_by").notNull(),
     createdAt: created(),
@@ -304,7 +310,13 @@ export const msMailboxSync = pgTable("ms_mailbox_sync", {
     .references(() => msMailboxes.id, { onDelete: "cascade" }),
   state: text("state")
     .$type<
-      "new" | "importing" | "incomplete" | "complete" | "error" | "reconnect"
+      | "new"
+      | "importing"
+      | "incomplete"
+      | "complete"
+      | "error"
+      | "reconnect"
+      | "retired"
     >()
     .notNull(),
   initialComplete: boolean("initial_complete").notNull().default(false),

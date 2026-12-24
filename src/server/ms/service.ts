@@ -1,8 +1,9 @@
 /**
- * Microsoft 365 connections: approval links, browser-bound OAuth flows,
- * personal (delegated) and organization (application) mailboxes, token
- * rotation, directory refresh and mailbox visibility. All queries apply the
- * visibility rules here; tokens never leave this module unencrypted.
+ * Microsoft 365 connections: delegated approval links, browser-bound OAuth
+ * flows, personal (delegated) mailboxes, token rotation and mailbox
+ * visibility. Every mailbox is connected by its owner and visible only to
+ * that owner. The organization feature (application permissions, shared
+ * mailboxes, directory) was removed in Update 1; see retire.ts.
  */
 import { sql } from "drizzle-orm";
 import { isEmailAdmin } from "@/lib/msSettings";
@@ -13,13 +14,10 @@ import {
   sha256,
 } from "@/server/ms/crypto";
 import {
-  appToken,
-  graphAll,
   graphGet,
   MsError,
   type MsDeps,
   nowOf,
-  orgConsentUrl,
   personalAuthorizeUrl,
   redeemCode,
   refreshDelegated,
@@ -56,13 +54,11 @@ const requireConfigured = (d: MsDeps) => {
       d.settings.reason ?? "Microsoft 365 is not configured.",
     );
 };
-const requireAdmin = (d: MsDeps, who: Who) => {
-  if (!isEmailAdmin(d.settings, who.id))
-    throw new MsError(
-      "forbidden",
-      "Only email administrators can manage the organization connection.",
-    );
-};
+export const featureRemoved = () =>
+  new MsError(
+    "removed",
+    "Organization mailbox access has been removed. Each person connects their own mailbox.",
+  );
 const requireSignedIn = (who: Who) => {
   if (!who.id)
     throw new MsError("forbidden", "Sign in to the app to connect a mailbox.");
@@ -75,9 +71,9 @@ export async function createInvitation(
   who: Who,
   purpose: InvitePurpose,
 ): Promise<{ url: string; expiresAt: string }> {
+  if (purpose !== "delegated_approval") throw featureRemoved();
   requireConfigured(d);
   requireSignedIn(who);
-  if (purpose === "org_consent") requireAdmin(d, who);
   const token = randomToken();
   const expires = new Date(nowOf(d).getTime() + INVITE_DAYS * 86400000);
   await d.db.execute(sql`INSERT INTO ms_invitations (token_hash, purpose, created_by, created_at, expires_at)
@@ -99,7 +95,7 @@ type InviteRow = {
 
 export type InviteState =
   | { ok: true; invite: InviteRow }
-  | { ok: false; reason: "unknown" | "expired" | "used" };
+  | { ok: false; reason: "unknown" | "expired" | "used" | "removed" };
 
 export async function readInvitation(
   d: MsDeps,
@@ -113,6 +109,8 @@ export async function readInvitation(
     ),
   )[0];
   if (!r) return { ok: false, reason: "unknown" };
+  if (r.purpose !== "delegated_approval")
+    return { ok: false, reason: "removed" };
   if (r.used_at) return { ok: false, reason: "used" };
   if (Date.parse(r.expires_at) <= nowOf(d).getTime())
     return { ok: false, reason: "expired" };
@@ -174,22 +172,6 @@ export async function startPersonal(d: MsDeps, who: Who): Promise<StartedFlow> {
   };
 }
 
-/** Organization admin consent started by an email administrator. */
-export async function startOrgConsent(
-  d: MsDeps,
-  who: Who,
-): Promise<StartedFlow> {
-  requireConfigured(d);
-  requireSignedIn(who);
-  requireAdmin(d, who);
-  const f = await createFlow(d, "org_consent", { initiator: who.id });
-  await logActivity(d, "org_consent_started", { actor: who.id });
-  return {
-    url: orgConsentUrl(d.settings, f.state),
-    cookie: cookieFor(f.id, f.browser),
-  };
-}
-
 /** Explicit start from the public approval page (/microsoft/connect/<token>). */
 export async function startFromInvitation(
   d: MsDeps,
@@ -198,7 +180,7 @@ export async function startFromInvitation(
   requireConfigured(d);
   const inv = await readInvitation(d, token);
   if (!inv.ok) return inv;
-  const kind: FlowKind = inv.invite.purpose;
+  const kind: FlowKind = "delegated_approval";
   const f = await createFlow(d, kind, {
     initiator: null,
     invitationId: inv.invite.id,
@@ -207,15 +189,12 @@ export async function startFromInvitation(
     detail: `link created by ${inv.invite.created_by}`,
   });
   return {
-    url:
-      kind === "org_consent"
-        ? orgConsentUrl(d.settings, f.state)
-        : personalAuthorizeUrl(d.settings, {
-            state: f.state,
-            nonce: f.nonce,
-            verifier: f.verifier,
-            adminConsent: true,
-          }),
+    url: personalAuthorizeUrl(d.settings, {
+      state: f.state,
+      nonce: f.nonce,
+      verifier: f.verifier,
+      adminConsent: true,
+    }),
     cookie: cookieFor(f.id, f.browser),
   };
 }
@@ -226,7 +205,7 @@ export type CallbackOutcome = {
   ok: boolean;
   code:
     | "personal_connected"
-    | "org_connected"
+    | "feature_removed"
     | "delegated_approved"
     | "missing_state"
     | "unknown_flow"
@@ -304,6 +283,15 @@ export async function completeCallback(
       "This approval request is unknown. Start again from T Management.",
     );
   const clearCookie = FLOW_COOKIE(flow.id);
+  // Former organization consent: no token request, no state change.
+  if (flow.kind !== "personal" && flow.kind !== "delegated_approval")
+    return out(
+      false,
+      "feature_removed",
+      "Feature removed",
+      "Organization mailbox access has been removed from T Management. Nothing was connected.",
+      { clearCookie },
+    );
   const browser = cookies[clearCookie];
   if (!browser || sha256(browser) !== flow.browser_hash)
     return out(
@@ -405,8 +393,6 @@ export async function completeCallback(
         );
       return finish(await finishPersonal(d, flow, q.get("code")));
     }
-    if (flow.kind === "org_consent")
-      return finish(await finishOrg(d, flow, q, inviteId));
     return finish(
       await finishDelegatedApproval(d, flow, q.get("code"), inviteId),
     );
@@ -499,76 +485,6 @@ async function finishPersonal(
     "personal_connected",
     "Mailbox connected",
     `${address ?? "Your mailbox"} is connected. Only you can see its messages in T Management.`,
-  );
-}
-
-async function finishOrg(
-  d: MsDeps,
-  flow: FlowRow,
-  q: URLSearchParams,
-  inviteId: number | null,
-): Promise<CallbackOutcome> {
-  if (!/^true$/i.test(q.get("admin_consent") ?? ""))
-    return out(
-      false,
-      "denied",
-      "Approval declined",
-      "Organization approval was not granted. Nothing was connected.",
-    );
-  const tenant = (q.get("tenant") ?? "").toLowerCase();
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-      tenant,
-    )
-  )
-    throw new MsError(
-      "bad_request",
-      "Microsoft did not return a valid organization ID.",
-    );
-  if (d.settings.tenantId && tenant !== d.settings.tenantId)
-    throw new MsError(
-      "wrong_tenant",
-      "That approval was for a different organization than the one this app is set up for.",
-    );
-  // Validate the returned tenant with an app-only token for it, never the URL alone.
-  const token = await appToken(d, tenant);
-  const org = await graphGet<{
-    value?: Array<{ id?: string; displayName?: string }>;
-  }>(d, token, "/organization?$select=id,displayName");
-  const o = org.value?.[0];
-  if (String(o?.id ?? "").toLowerCase() !== tenant)
-    throw new MsError(
-      "wrong_tenant",
-      "Microsoft did not confirm the approving organization.",
-    );
-  const by = flow.initiator ?? "approval link";
-  const now = iso(nowOf(d));
-  const stmts = [
-    d.db.execute(sql`UPDATE ms_org_connections SET status = 'disconnected', disconnected_at = ${now}, disconnected_by = ${by}, updated_at = ${now}
-      WHERE status = 'connected' AND tenant_id <> ${tenant}`),
-    d.db.execute(sql`INSERT INTO ms_org_connections (tenant_id, display_name, status, connected_by, connected_at, updated_at)
-      VALUES (${tenant}, ${o?.displayName ?? null}, 'connected', ${by}, ${now}, ${now})
-      ON CONFLICT (tenant_id) DO UPDATE SET status = 'connected', display_name = EXCLUDED.display_name, connected_by = EXCLUDED.connected_by,
-        connected_at = EXCLUDED.connected_at, disconnected_at = NULL, disconnected_by = NULL, last_error = NULL, updated_at = EXCLUDED.updated_at`),
-    d.db.execute(sql`INSERT INTO ms_jobs (key, status, next_run_at) VALUES ('directory', 'idle', ${now})
-      ON CONFLICT (key) DO UPDATE SET next_run_at = EXCLUDED.next_run_at`),
-  ];
-  if (inviteId !== null)
-    stmts.push(
-      d.db.execute(
-        sql`UPDATE ms_invitations SET used_at = ${now}, used_tenant = ${tenant} WHERE id = ${inviteId} AND used_at IS NULL`,
-      ),
-    );
-  await d.db.batch(stmts as never);
-  await logActivity(d, "org_connected", {
-    actor: by,
-    detail: o?.displayName ?? tenant,
-  });
-  return out(
-    true,
-    "org_connected",
-    "Organization connected",
-    `${o?.displayName ?? "Your organization"} is connected. Administrators can now choose shared mailboxes in T Management.`,
   );
 }
 
@@ -680,7 +596,7 @@ async function markReconnect(d: MsDeps, mailboxId: number, why: string) {
 
 export type MailboxRow = {
   id: number;
-  kind: "personal" | "organization";
+  kind: "personal";
   tenant_id: string;
   object_id: string;
   address: string | null;
@@ -695,12 +611,12 @@ export type MailboxRow = {
 const MB_COLS = sql`m.id, m.kind, m.tenant_id, m.object_id, m.address, m.display_name, m.owner, m.status, m.connected_at, m.last_check_at, m.last_check_ok, m.last_error`;
 
 /**
- * Visibility rule: enabled organization mailboxes of the connected tenant are
- * shared with signed-in users; personal mailboxes only with their owner.
+ * Visibility rule (the only one): a personal mailbox, visible to its owner.
+ * Former organization rows never match, whether or not they were retired yet.
+ * Administrators get no exception.
  */
 export const visibleMailboxSql = (who: Who) =>
-  sql`((m.kind = 'organization' AND m.status = 'active' AND m.tenant_id IN (SELECT tenant_id FROM ms_org_connections WHERE status = 'connected'))
-    OR (m.kind = 'personal' AND ${who.id ?? null}::text IS NOT NULL AND m.owner = ${who.id ?? null}))`;
+  sql`(m.kind = 'personal' AND m.status <> 'retired' AND ${who.id ?? null}::text IS NOT NULL AND m.owner = ${who.id ?? null})`;
 
 export async function visibleMailboxes(d: MsDeps, who: Who) {
   if (!who.id) return [] as MailboxRow[];
@@ -720,7 +636,7 @@ export type MessageRow = {
   body_preview: string | null;
 };
 
-/** Messages the viewer may read (shared organization + own personal). */
+/** Messages the viewer may read (own personal mailboxes only). */
 export async function listMessages(d: MsDeps, who: Who, limit = 50) {
   if (!who.id) return [] as MessageRow[];
   return rowsOf<MessageRow>(
@@ -767,10 +683,11 @@ export async function getMessage(d: MsDeps, who: Who, id: number) {
   return r;
 }
 
+/** Personal mailbox metadata (never messages); former organization rows are not found. */
 async function mailbox(d: MsDeps, id: number) {
   return rowsOf<MailboxRow>(
     await d.db.execute(
-      sql`SELECT ${MB_COLS} FROM ms_mailboxes m WHERE m.id = ${id}`,
+      sql`SELECT ${MB_COLS} FROM ms_mailboxes m WHERE m.id = ${id} AND m.kind = 'personal'`,
     ),
   )[0];
 }
@@ -802,99 +719,6 @@ export async function disconnectPersonal(d: MsDeps, who: Who, id: number) {
   );
 }
 
-type OrgRow = {
-  tenant_id: string;
-  display_name: string | null;
-  status: string;
-  connected_by: string;
-  connected_at: string;
-};
-export async function activeOrg(d: MsDeps): Promise<OrgRow | null> {
-  return (
-    rowsOf<OrgRow>(
-      await d.db.execute(
-        sql`SELECT tenant_id, display_name, status, connected_by, connected_at FROM ms_org_connections WHERE status = 'connected'`,
-      ),
-    )[0] ?? null
-  );
-}
-
-export async function disconnectOrg(d: MsDeps, who: Who) {
-  requireSignedIn(who);
-  requireAdmin(d, who);
-  const now = iso(nowOf(d));
-  await d.db.execute(sql`UPDATE ms_org_connections SET status = 'disconnected', disconnected_at = ${now}, disconnected_by = ${who.id}, updated_at = ${now}
-    WHERE status = 'connected'`);
-  await logActivity(d, "org_disconnected", { actor: who.id });
-}
-
-/** Administrators choose organization mailboxes by stored directory ID; address/name come from the directory. */
-export async function addOrgMailbox(d: MsDeps, who: Who, objectId: string) {
-  requireSignedIn(who);
-  requireAdmin(d, who);
-  const org = await activeOrg(d);
-  if (!org) throw new MsError("bad_request", "Connect the organization first.");
-  const p = rowsOf<{
-    object_id: string;
-    mail: string | null;
-    user_principal_name: string | null;
-    display_name: string | null;
-  }>(
-    await d.db.execute(sql`SELECT object_id, mail, user_principal_name, display_name FROM ms_directory_people
-      WHERE tenant_id = ${org.tenant_id} AND object_id = ${String(objectId).toLowerCase()}`),
-  )[0];
-  if (!p)
-    throw new MsError(
-      "bad_request",
-      "That person is not in the stored directory.",
-    );
-  const now = iso(nowOf(d));
-  const r = rowsOf<{ id: number }>(
-    await d.db.execute(sql`INSERT INTO ms_mailboxes (kind, tenant_id, object_id, address, display_name, owner, status, added_by, created_at, updated_at, connected_at)
-      VALUES ('organization', ${org.tenant_id}, ${p.object_id}, ${p.mail ?? p.user_principal_name}, ${p.display_name}, NULL, 'active', ${who.id}, ${now}, ${now}, ${now})
-      ON CONFLICT (tenant_id, object_id) WHERE kind = 'organization'
-      DO UPDATE SET status = 'active', address = EXCLUDED.address, display_name = EXCLUDED.display_name, updated_at = EXCLUDED.updated_at
-      RETURNING id`),
-  );
-  await logActivity(d, "org_mailbox_added", {
-    actor: who.id,
-    mailboxId: Number(r[0].id),
-    detail: p.mail ?? undefined,
-  });
-  return Number(r[0].id);
-}
-
-export async function removeOrgMailbox(d: MsDeps, who: Who, id: number) {
-  requireSignedIn(who);
-  requireAdmin(d, who);
-  const m = await mailbox(d, id);
-  if (!m || m.kind !== "organization")
-    throw new MsError("bad_request", "Organization mailbox not found.");
-  await d.db.execute(
-    sql`UPDATE ms_mailboxes SET status = 'removed', updated_at = ${iso(nowOf(d))} WHERE id = ${id} AND kind = 'organization'`,
-  );
-  await logActivity(d, "org_mailbox_removed", { actor: who.id, mailboxId: id });
-}
-
-export async function searchDirectory(d: MsDeps, who: Who, q: string) {
-  requireSignedIn(who);
-  requireAdmin(d, who);
-  const org = await activeOrg(d);
-  if (!org) return [];
-  const like = `%${q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  return rowsOf<{
-    object_id: string;
-    display_name: string | null;
-    mail: string | null;
-    user_principal_name: string | null;
-    account_enabled: boolean | null;
-  }>(
-    await d.db.execute(sql`SELECT object_id, display_name, mail, user_principal_name, account_enabled FROM ms_directory_people
-      WHERE tenant_id = ${org.tenant_id} AND (display_name ILIKE ${like} OR mail ILIKE ${like} OR user_principal_name ILIKE ${like})
-      ORDER BY display_name NULLS LAST LIMIT 25`),
-  );
-}
-
 // ---------- background jobs ----------
 
 async function claimJob(d: MsDeps, key: string) {
@@ -923,113 +747,26 @@ async function endJob(
     next_run_at = ${p.nextRunAt ? iso(p.nextRunAt) : null} WHERE key = ${key}`);
 }
 
-/** Read the connected organization's directory (application permission) and store it. */
-export async function refreshDirectory(d: MsDeps) {
-  const org = await activeOrg(d);
-  if (!org || !d.settings.configured) return { skipped: "no organization" };
-  if (d.settings.tenantId && org.tenant_id !== d.settings.tenantId)
-    return { skipped: "connected tenant differs from MS_TENANT_ID" };
-  if (!(await claimJob(d, "directory"))) return { skipped: "already running" };
-  const next = new Date(
-    nowOf(d).getTime() + d.settings.directoryRefreshHours * 3600000,
-  );
-  try {
-    const token = await appToken(d, org.tenant_id);
-    const people = await graphAll<{
-      id: string;
-      displayName?: string;
-      mail?: string | null;
-      userPrincipalName?: string;
-      accountEnabled?: boolean;
-    }>(
-      d,
-      token,
-      "/users?$select=id,displayName,mail,userPrincipalName,accountEnabled&$top=999",
-    );
-    const now = iso(nowOf(d));
-    const stmts: unknown[] = [];
-    for (const p of people)
-      stmts.push(
-        d.db.execute(sql`INSERT INTO ms_directory_people (tenant_id, object_id, display_name, mail, user_principal_name, account_enabled, refreshed_at)
-          VALUES (${org.tenant_id}, ${String(p.id).toLowerCase()}, ${p.displayName ?? null}, ${p.mail ?? null}, ${p.userPrincipalName ?? null}, ${p.accountEnabled ?? null}, ${now})
-          ON CONFLICT (tenant_id, object_id) DO UPDATE SET display_name = EXCLUDED.display_name, mail = EXCLUDED.mail,
-            user_principal_name = EXCLUDED.user_principal_name, account_enabled = EXCLUDED.account_enabled, refreshed_at = EXCLUDED.refreshed_at`),
-      );
-    stmts.push(
-      d.db.execute(
-        sql`DELETE FROM ms_directory_people WHERE tenant_id = ${org.tenant_id} AND refreshed_at < ${now}`,
-      ),
-    );
-    // One transaction: the stored directory is replaced atomically.
-    await d.db.batch(stmts as never);
-    await endJob(d, "directory", true, {
-      detail: { people: people.length },
-      nextRunAt: next,
-    });
-    return { people: people.length };
-  } catch (e) {
-    const msg = e instanceof MsError ? e.message : "Directory read failed.";
-    await endJob(d, "directory", false, { error: msg, nextRunAt: next });
-    await logActivity(d, "directory_failed", { detail: msg });
-    return { error: msg };
-  }
-}
-
-/** Background tick: refresh the directory when due. */
-export async function msTick(d: MsDeps) {
-  if (!d.settings.configured) return [];
-  const org = await activeOrg(d);
-  if (!org) return [];
-  const j = rowsOf<{ next_run_at: string | null; last_ok_at: string | null }>(
-    await d.db.execute(
-      sql`SELECT next_run_at, last_ok_at FROM ms_jobs WHERE key = 'directory'`,
-    ),
-  )[0];
-  const due =
-    !j ||
-    (j.next_run_at ? Date.parse(j.next_run_at) <= nowOf(d).getTime() : true);
-  if (!due) return [];
-  await refreshDirectory(d);
-  return ["directory"];
-}
-
 /** "Check now": confirm the mailbox can still be reached with its own authorization. */
 export async function checkMailbox(d: MsDeps, who: Who, id: number) {
   requireSignedIn(who);
   requireConfigured(d);
   const m = await mailbox(d, id);
   if (!m) throw new MsError("bad_request", "Mailbox not found.");
-  if (
-    m.kind === "personal" &&
-    m.owner !== who.id &&
-    !isEmailAdmin(d.settings, who.id)
-  )
+  if (m.owner !== who.id && !isEmailAdmin(d.settings, who.id))
     throw new MsError("forbidden", "You can only check your own mailbox.");
-  if (m.kind === "organization") requireAdmin(d, who);
   const key = `mailbox:${id}`;
   await claimJob(d, key);
   let ok = false;
   let error: string | null = null;
   try {
-    if (m.kind === "personal") {
-      const t = await delegatedAccessToken(d, id);
-      const me = await graphGet<{ id?: string }>(d, t, "/me?$select=id");
-      if (String(me.id ?? "").toLowerCase() !== m.object_id)
-        throw new MsError(
-          "account_mismatch",
-          "The authorization no longer belongs to this mailbox.",
-        );
-    } else {
-      const org = await activeOrg(d);
-      if (!org || org.tenant_id !== m.tenant_id)
-        throw new MsError("forbidden", "The organization is not connected.");
-      const t = await appToken(d, m.tenant_id);
-      await graphGet(
-        d,
-        t,
-        `/users/${encodeURIComponent(m.object_id)}?$select=id`,
+    const t = await delegatedAccessToken(d, id);
+    const me = await graphGet<{ id?: string }>(d, t, "/me?$select=id");
+    if (String(me.id ?? "").toLowerCase() !== m.object_id)
+      throw new MsError(
+        "account_mismatch",
+        "The authorization no longer belongs to this mailbox.",
       );
-    }
     ok = true;
   } catch (e) {
     error = e instanceof MsError ? e.message : "Check failed.";
@@ -1051,7 +788,6 @@ export async function checkMailbox(d: MsDeps, who: Who, id: number) {
 export async function msStatus(d: MsDeps, who: Who) {
   const s = d.settings;
   const admin = isEmailAdmin(s, who.id);
-  const org = await activeOrg(d);
   const mine = who.id
     ? rowsOf<MailboxRow>(
         await d.db.execute(
@@ -1059,14 +795,6 @@ export async function msStatus(d: MsDeps, who: Who) {
         ),
       )
     : [];
-  const orgMailboxes =
-    org && who.id
-      ? rowsOf<MailboxRow>(
-          await d.db.execute(
-            sql`SELECT ${MB_COLS} FROM ms_mailboxes m WHERE m.kind = 'organization' AND m.status = 'active' AND m.tenant_id = ${org.tenant_id} ORDER BY m.display_name`,
-          ),
-        )
-      : [];
   // Administrators see personal mailbox metadata only (never messages).
   const personalMeta = admin
     ? rowsOf<MailboxRow>(
@@ -1077,12 +805,11 @@ export async function msStatus(d: MsDeps, who: Who) {
     : [];
   const jobs = rowsOf<Record<string, unknown>>(
     await d.db.execute(
-      sql`SELECT key, status, last_run_at, last_ok_at, next_run_at, last_error, detail FROM ms_jobs ORDER BY key`,
+      sql`SELECT key, status, last_run_at, last_ok_at, next_run_at, last_error, detail FROM ms_jobs WHERE key LIKE 'mailbox:%' ORDER BY key`,
     ),
   ).filter(
     (j) =>
-      admin ||
-      String(j.key) === "directory" ||
+      (admin && personalMeta.some((m) => j.key === `mailbox:${m.id}`)) ||
       mine.some((m) => j.key === `mailbox:${m.id}`),
   );
   const activity = rowsOf<Record<string, unknown>>(
@@ -1115,28 +842,17 @@ export async function msStatus(d: MsDeps, who: Who) {
       tenantPinned: !!s.tenantId,
       pollSeconds: s.pollSec,
       backfillDays: s.backfillDays,
-      directoryRefreshHours: s.directoryRefreshHours,
       testEndpoints: s.overridden,
       emailAdminsConfigured: s.emailAdmins.length > 0,
+      deprecated: s.deprecated,
     },
     capability: {
       signedIn: !!who.id,
       canConnectPersonal: s.configured && !!who.id,
       canCreateDelegatedLink: s.configured && !!who.id,
       isEmailAdmin: admin,
-      canManageOrg: s.configured && admin,
-      canSwitchOrg: s.configured && admin && !s.tenantId,
     },
     me: mine.map(strip),
-    org: org
-      ? {
-          tenantId: org.tenant_id,
-          name: org.display_name,
-          connectedBy: admin ? org.connected_by : null,
-          connectedAt: org.connected_at,
-        }
-      : null,
-    orgMailboxes: orgMailboxes.map(strip),
     personalMailboxes: personalMeta.map(strip),
     jobs,
     activity,

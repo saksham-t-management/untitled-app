@@ -149,7 +149,7 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
 });
 
 /**
- * Microsoft 365 lane: directory refresh + Inbox sync. Independent of Open
+ * Microsoft 365 lane: personal Inbox sync. Independent of Open
  * Dental (runs even with SYNC_ENABLED=false) and of anyone being signed in.
  */
 export const mailLaneTick = createServerOnlyFn(async (reason: string) => {
@@ -162,6 +162,9 @@ export const mailLaneTick = createServerOnlyFn(async (reason: string) => {
       throw new Error("configuration invalid; mail sync paused");
     const { getMsDeps } = await import("@/server/ms/runtime");
     const d = await getMsDeps();
+    // Update 1: retire the removed organization feature even without credentials.
+    const { ensureRetired } = await import("@/server/ms/retire");
+    await ensureRetired(d);
     if (!d.settings.configured) return { skipped: true, notConfigured: true };
     const { mailTick } = await import("@/server/ms/mail");
     const r = await mailTick(d, { workerId });

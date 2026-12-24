@@ -32,14 +32,6 @@ export function htmlPage(
 }
 
 export const INVITE_TEXT = {
-  org_consent: {
-    title: "Approve T Management for your organization",
-    what: [
-      "You are being asked, as a Microsoft 365 administrator, to grant the T Management application organization-wide <b>application permissions</b>:",
-      "<ul><li><b>User.ReadBasic.All</b> — read basic profiles of people in your directory, so T Management administrators can choose shared mailboxes.</li><li><b>Mail.Read</b> — read mail in mailboxes that T Management administrators then choose.</li></ul>",
-      "No mailbox is read until a T Management email administrator selects it. You can withdraw this approval at any time in Microsoft Entra (Enterprise applications).",
-    ],
-  },
   delegated_approval: {
     title: "Approve personal mailbox connections",
     what: [

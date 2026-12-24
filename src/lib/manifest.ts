@@ -445,7 +445,7 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
       ],
       [
         "MS_TENANT_ID",
-        "Pin one testing tenant; disables organization switching",
+        "DEPRECATED: no longer activates an organization connection or application authorization; if set, only restricts personal sign-in to that tenant",
         false,
         "(empty = any organization)",
         "tenant GUID",
@@ -459,10 +459,17 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
       ],
       [
         "EMAIL_ADMINS",
-        "Platform accounts allowed to connect the organization and choose shared mailboxes",
+        "Platform accounts that may view personal mailbox connection status and disconnect mailboxes (never read other people's mail)",
         false,
         "(empty = none)",
         "comma-separated platform emails/identifiers",
+      ],
+      [
+        "DIRECTORY_REFRESH_HOURS",
+        "OBSOLETE: organization directory refresh was removed; ignored and schedules nothing",
+        false,
+        "(ignored)",
+        "ignored",
       ],
       [
         "MS_LOGIN_URL",

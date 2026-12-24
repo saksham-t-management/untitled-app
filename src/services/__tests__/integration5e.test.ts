@@ -3,8 +3,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MS_APP_PERMISSIONS, MS_DELEGATED_SCOPES } from "@/lib/msSettings";
-import { APP_SCOPE, DELEGATED_SCOPE } from "@/server/ms/identity";
+import { MS_DELEGATED_SCOPES } from "@/lib/msSettings";
+import { DELEGATED_SCOPE } from "@/server/ms/identity";
 
 const read = (f: string) => readFileSync(f, "utf8");
 const SERVICES = ["api.ts", "api4.ts", "apiMs.ts"]
@@ -24,6 +24,7 @@ const PUBLIC: Record<string, RegExp> = {
   handleAuthReplaced: /./, // legacy endpoint replaced by platform auth
   handleMsConnectPage: /readInvitation|startFromInvitation/, // invitation token
   handleMsApproved: /completeCallback/, // single-use browser-bound flow
+  handleMsDirectory: /featureRemovedResponse\(\)/, // removed in Update 1: 410, no work
 };
 
 describe("Stage 5E integration", () => {
@@ -86,10 +87,18 @@ describe("Stage 5E integration", () => {
     expect(DELEGATED_SCOPE).toBe(
       "openid profile email offline_access User.Read Mail.Read",
     );
-    expect(
-      [...MS_DELEGATED_SCOPES, ...MS_APP_PERMISSIONS].join(" "),
-    ).not.toMatch(/Send|ReadWrite|\.Write/);
-    expect(APP_SCOPE).toBe("https://graph.microsoft.com/.default");
+    expect(MS_DELEGATED_SCOPES.join(" ")).not.toMatch(/Send|ReadWrite|\.Write/);
+    // Update 1: no application permissions, /.default or client credentials remain.
+    for (const f of [
+      "src/server/ms/identity.ts",
+      "src/server/ms/mail.ts",
+      "src/server/ms/service.ts",
+    ]) {
+      const t = read(f);
+      expect(t, f).not.toMatch(
+        /client_credentials|\/\.default|adminconsent|appToken/,
+      );
+    }
     const od = read("src/server/od/readonly.ts");
     expect(od).toMatch(/if \(m === "PUT" && path === SHORT_QUERY_PATH\)/);
     expect(od).toMatch(

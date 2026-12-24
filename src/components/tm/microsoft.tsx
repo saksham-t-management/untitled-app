@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Link2, RefreshCw, Search, Unplug } from "lucide-react";
+import { Check, Copy, Link2, RefreshCw, Unplug } from "lucide-react";
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fmtTime, Panel, Pill } from "@/components/tm/shell";
@@ -7,7 +7,7 @@ import { api, chipCls, inputCls } from "@/components/tm/stage4";
 
 type Mailbox = {
   id: number;
-  kind: "personal" | "organization";
+  kind: "personal";
   address: string | null;
   displayName: string | null;
   owner: string | null;
@@ -26,26 +26,17 @@ type MsStatus = {
     tenantPinned: boolean;
     pollSeconds: number;
     backfillDays: number;
-    directoryRefreshHours: number;
     testEndpoints: boolean;
     emailAdminsConfigured: boolean;
+    deprecated: string[];
   };
   capability: {
     signedIn: boolean;
     canConnectPersonal: boolean;
     canCreateDelegatedLink: boolean;
     isEmailAdmin: boolean;
-    canManageOrg: boolean;
-    canSwitchOrg: boolean;
   };
   me: Mailbox[];
-  org: {
-    tenantId: string;
-    name: string | null;
-    connectedBy: string | null;
-    connectedAt: string;
-  } | null;
-  orgMailboxes: Mailbox[];
   personalMailboxes: Mailbox[];
   jobs: Array<{
     key: string;
@@ -65,19 +56,12 @@ type MsStatus = {
     detail: string | null;
   }>;
 };
-type Person = {
-  object_id: string;
-  display_name: string | null;
-  mail: string | null;
-  user_principal_name: string | null;
-  account_enabled: boolean | null;
-};
-
 const STATUS_LABEL: Record<string, string> = {
   active: "Connected",
   reconnect_required: "Reconnect required",
   disconnected: "Disconnected",
   removed: "Removed",
+  retired: "Retired",
 };
 const tone = (s: string) =>
   s === "active" ? "ok" : s === "reconnect_required" ? "bad" : "muted";
@@ -125,15 +109,9 @@ export function MicrosoftPanel() {
     queryFn: () => api<MsStatus>("/api/microsoft"),
   });
   const [msg, setMsg] = useState<string | null>(null);
-  const [links, setLinks] = useState<
-    Partial<
-      Record<
-        "org_consent" | "delegated_approval",
-        { url: string; expiresAt: string }
-      >
-    >
-  >({});
-  const [q, setQ] = useState("");
+  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(
+    null,
+  );
   const refresh = () => qc.invalidateQueries({ queryKey: ["microsoft"] });
   const act = useMutation({
     mutationFn: async (p: { action: string; body?: Record<string, unknown> }) =>
@@ -145,13 +123,7 @@ export function MicrosoftPanel() {
         return;
       }
       if (p.action === "invite" && typeof r.url === "string")
-        setLinks((l) => ({
-          ...l,
-          [p.body?.purpose as "org_consent"]: {
-            url: r.url as string,
-            expiresAt: String(r.expiresAt),
-          },
-        }));
+        setLink({ url: r.url as string, expiresAt: String(r.expiresAt) });
       if (p.action === "check")
         setMsg(
           r.coalesced
@@ -162,16 +134,6 @@ export function MicrosoftPanel() {
     },
     onError: (e) => setMsg((e as Error).message),
   });
-  const dir = useQuery({
-    queryKey: ["microsoft-directory", q],
-    queryFn: () =>
-      api<{ people: Person[] }>(
-        `/api/microsoft/directory?q=${encodeURIComponent(q)}`,
-      ),
-    enabled:
-      !!data?.capability.canManageOrg && !!data.org && q.trim().length >= 2,
-  });
-
   if (isLoading)
     return (
       <Panel title="Microsoft 365" className="mb-3">
@@ -192,7 +154,6 @@ export function MicrosoftPanel() {
     ? (data.reason ?? "Not configured.")
     : null;
   const myActive = data.me.filter((m) => m.status !== "disconnected");
-  const dirJob = data.jobs.find((j) => j.key === "directory");
 
   return (
     <Panel title="Microsoft 365" className="mb-3">
@@ -291,203 +252,31 @@ export function MicrosoftPanel() {
             this link to your IT administrator. It approves mailbox connections
             only; it connects no mailbox.
           </p>
-          {links.delegated_approval && (
-            <LinkBox {...links.delegated_approval} />
-          )}
+          {link && <LinkBox {...link} />}
         </section>
 
         <section className="rounded-md border border-[var(--tm-border)] p-3 text-[13px]">
-          <h3 className="mb-1 font-medium">Organization</h3>
-          {data.org ? (
-            <p className="mb-2">
-              <Pill tone="ok">Connected</Pill>{" "}
-              <span className="font-medium">
-                {data.org.name ?? "Organization"}
-              </span>{" "}
-              <span className="text-xs text-[var(--tm-muted)]">
-                since {fmtTime(data.org.connectedAt)}
-                {data.org.connectedBy ? ` by ${data.org.connectedBy}` : ""}
-              </span>
+          <h3 className="mb-1 font-medium">Personal mailboxes only</h3>
+          <p className="text-xs text-[var(--tm-muted)]">
+            Every mailbox is connected by its owner and is visible only to that
+            person, in the inbox and in the assistant. Organization-wide and
+            shared mailbox access has been removed.
+          </p>
+          <p className="mt-2 text-xs text-[var(--tm-muted)]">
+            {c.isEmailAdmin
+              ? "As an email administrator you can see connection status and disconnect mailboxes, but you cannot read other people's mail."
+              : data.settings.emailAdminsConfigured
+                ? "Email administrators can see connection status and disconnect mailboxes; they cannot read your mail."
+                : "No email administrators are configured (EMAIL_ADMINS)."}
+          </p>
+          {data.settings.deprecated.length > 0 && (
+            <p className="mt-2 text-xs text-[var(--tm-muted)]">
+              Ignored/deprecated settings present:{" "}
+              {data.settings.deprecated.join(", ")}.
             </p>
-          ) : (
-            <p className="mb-2 text-xs text-[var(--tm-muted)]">
-              Not connected. Shared mailboxes need an organization approval.
-            </p>
-          )}
-          {!c.isEmailAdmin && (
-            <p className="text-xs text-[var(--tm-muted)]">
-              Only email administrators can connect the organization or choose
-              shared mailboxes.
-              {!data.settings.emailAdminsConfigured &&
-                " No email administrators are configured (EMAIL_ADMINS)."}
-            </p>
-          )}
-          {c.isEmailAdmin && (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={chipCls}
-                  disabled={
-                    busy || !c.canManageOrg || (!!data.org && !c.canSwitchOrg)
-                  }
-                  title={
-                    data.org && !c.canSwitchOrg
-                      ? "This app is pinned to one tenant (MS_TENANT_ID)."
-                      : (disabledWhy ?? undefined)
-                  }
-                  onClick={() => act.mutate({ action: "org-start" })}
-                >
-                  <Link2 className="size-3.5" />
-                  {data.org
-                    ? "Connect a different organization"
-                    : "Connect organization"}
-                </button>
-                <button
-                  type="button"
-                  className={chipCls}
-                  disabled={busy || !c.canManageOrg}
-                  onClick={() =>
-                    act.mutate({
-                      action: "invite",
-                      body: { purpose: "org_consent" },
-                    })
-                  }
-                >
-                  Create organization approval link
-                </button>
-                {data.org && (
-                  <button
-                    type="button"
-                    className={chipCls}
-                    disabled={busy}
-                    onClick={() => act.mutate({ action: "org-disconnect" })}
-                  >
-                    <Unplug className="size-3.5" /> Disconnect
-                  </button>
-                )}
-              </div>
-              {links.org_consent && <LinkBox {...links.org_consent} />}
-              {data.org && (
-                <p className="mt-1 text-xs text-[var(--tm-muted)]">
-                  Disconnecting stops use here; withdraw the approval itself in
-                  Microsoft Entra.
-                </p>
-              )}
-            </>
           )}
         </section>
       </div>
-
-      {data.org && (
-        <section className="mt-3 rounded-md border border-[var(--tm-border)] p-3 text-[13px]">
-          <h3 className="mb-1 font-medium">Shared mailboxes</h3>
-          <p className="mb-2 text-xs text-[var(--tm-muted)]">
-            Visible to every signed-in user of this app.
-          </p>
-          {data.orgMailboxes.length === 0 && (
-            <p className="text-xs text-[var(--tm-muted)]">None chosen yet.</p>
-          )}
-          {data.orgMailboxes.map((m) => (
-            <div key={m.id} className="mb-1 flex flex-wrap items-center gap-2">
-              <span className="font-medium">{m.displayName ?? m.address}</span>
-              <span className="text-xs text-[var(--tm-muted)]">
-                {m.address}
-              </span>
-              <StatusPill status={m.status} />
-              {m.lastCheckAt && (
-                <span className="text-xs text-[var(--tm-muted)]">
-                  checked {fmtTime(m.lastCheckAt)}
-                  {m.lastCheckOk === false ? ` (failed: ${m.lastError})` : ""}
-                </span>
-              )}
-              {c.canManageOrg && (
-                <>
-                  <button
-                    type="button"
-                    className={chipCls}
-                    disabled={busy}
-                    onClick={() =>
-                      act.mutate({ action: "check", body: { mailboxId: m.id } })
-                    }
-                  >
-                    <RefreshCw className="size-3.5" /> Check now
-                  </button>
-                  <button
-                    type="button"
-                    className={chipCls}
-                    disabled={busy}
-                    onClick={() =>
-                      act.mutate({
-                        action: "mailbox-remove",
-                        body: { mailboxId: m.id },
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                </>
-              )}
-            </div>
-          ))}
-          {c.canManageOrg && (
-            <div className="mt-2">
-              <div className="flex items-center gap-2">
-                <Search className="size-3.5 text-[var(--tm-muted)]" />
-                <input
-                  className={`${inputCls} w-72`}
-                  placeholder="Search the directory (name or address)"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                />
-                <span className="text-xs text-[var(--tm-muted)]">
-                  Directory{" "}
-                  {dirJob?.last_ok_at
-                    ? `read ${fmtTime(dirJob.last_ok_at)}`
-                    : "not read yet"}
-                </span>
-              </div>
-              {dir.isLoading && <Skeleton className="mt-2 h-16 w-full" />}
-              {dir.data && dir.data.people.length === 0 && (
-                <p className="mt-1 text-xs text-[var(--tm-muted)]">
-                  No matches.
-                </p>
-              )}
-              <ul className="mt-1">
-                {dir.data?.people.map((p) => {
-                  const chosen = data.orgMailboxes.some(
-                    (m) => m.address === (p.mail ?? p.user_principal_name),
-                  );
-                  return (
-                    <li
-                      key={p.object_id}
-                      className="flex items-center gap-2 border-t border-[var(--tm-border)] py-1"
-                    >
-                      <span>{p.display_name}</span>
-                      <span className="text-xs text-[var(--tm-muted)]">
-                        {p.mail ?? p.user_principal_name}
-                      </span>
-                      <button
-                        type="button"
-                        className={`${chipCls} ml-auto`}
-                        disabled={busy || chosen}
-                        onClick={() =>
-                          act.mutate({
-                            action: "mailbox-add",
-                            body: { objectId: p.object_id },
-                          })
-                        }
-                      >
-                        {chosen ? "Added" : "Add"}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
 
       {c.isEmailAdmin && data.personalMailboxes.length > 0 && (
         <section className="mt-3 rounded-md border border-[var(--tm-border)] p-3 text-[13px]">
@@ -556,9 +345,8 @@ export function MicrosoftPanel() {
             </ul>
           )}
           <p className="mt-1 text-xs text-[var(--tm-muted)]">
-            Directory refresh every {data.settings.directoryRefreshHours} h.
-            Inbox reading (every {data.settings.pollSeconds} s, first{" "}
-            {data.settings.backfillDays} days) arrives in the next stage.
+            Inboxes are checked every {data.settings.pollSeconds} s; the first
+            import reads the last {data.settings.backfillDays} days.
           </p>
         </section>
         <section className="text-[13px]">

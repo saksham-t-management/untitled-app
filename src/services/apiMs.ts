@@ -16,13 +16,15 @@ const errorResponse = createServerOnlyFn(async (e: unknown) => {
   const { MsError } = await import("@/server/ms/identity");
   if (e instanceof MsError) {
     const status =
-      e.code === "forbidden"
-        ? 403
-        : e.code === "not_configured"
-          ? 409
-          : e.code === "bad_request"
-            ? 400
-            : 502;
+      e.code === "removed"
+        ? 410
+        : e.code === "forbidden"
+          ? 403
+          : e.code === "not_configured"
+            ? 409
+            : e.code === "bad_request"
+              ? 400
+              : 502;
     return json(status, { error: e.message, code: e.code });
   }
   console.error("[ms]", (e as Error).message);
@@ -76,9 +78,26 @@ export const handleMsStatus = createServerOnlyFn(async (request: Request) => {
   }
 });
 
-/** POST actions: personal-start, personal-disconnect, org-start, org-disconnect, invite, mailbox-add, mailbox-remove, check. */
+/** Actions of the removed organization feature (Update 1). */
+export const REMOVED_ACTIONS = new Set([
+  "org-start",
+  "org-disconnect",
+  "mailbox-add",
+  "mailbox-remove",
+  "directory",
+]);
+/** Intentional "feature removed": no Graph/token request, no state change. */
+export const featureRemovedResponse = () =>
+  json(410, {
+    error:
+      "Organization mailbox access has been removed. Each person connects their own mailbox.",
+    code: "removed",
+  });
+
+/** POST actions: personal-start, personal-disconnect, invite (delegated approval), check. */
 export const handleMsAction = createServerOnlyFn(
   async (request: Request, action: string) => {
+    if (REMOVED_ACTIONS.has(action)) return featureRemovedResponse();
     const g = await guard(request);
     if ("res" in g) return g.res;
     const b = await readBody(request);
@@ -96,14 +115,6 @@ export const handleMsAction = createServerOnlyFn(
             { "set-cookie": flowCookie(f.cookie, secure) },
           );
         }
-        case "org-start": {
-          const f = await svc.startOrgConsent(g.deps, g.who);
-          return json(
-            200,
-            { url: f.url },
-            { "set-cookie": flowCookie(f.cookie, secure) },
-          );
-        }
         case "personal-disconnect":
           if (!Number.isInteger(id))
             return json(400, { error: "mailboxId required" });
@@ -114,19 +125,11 @@ export const handleMsAction = createServerOnlyFn(
             detail: { mailboxId: id },
           });
           return json(200, { ok: true });
-        case "org-disconnect":
-          await svc.disconnectOrg(g.deps, g.who);
-          await audit("ms_org_disconnect", {
-            email: g.who.id,
-            headers: request.headers,
-          });
-          return json(200, { ok: true });
         case "invite": {
-          const purpose = b.purpose;
-          if (purpose !== "org_consent" && purpose !== "delegated_approval")
-            return json(400, {
-              error: "purpose must be org_consent or delegated_approval",
-            });
+          const purpose = b.purpose ?? "delegated_approval";
+          if (purpose === "org_consent") return featureRemovedResponse();
+          if (purpose !== "delegated_approval")
+            return json(400, { error: "purpose must be delegated_approval" });
           const r = await svc.createInvitation(g.deps, g.who, purpose);
           await audit("ms_invitation_created", {
             email: g.who.id,
@@ -135,27 +138,6 @@ export const handleMsAction = createServerOnlyFn(
           });
           return json(200, r);
         }
-        case "mailbox-add": {
-          if (typeof b.objectId !== "string")
-            return json(400, { error: "objectId required" });
-          const mid = await svc.addOrgMailbox(g.deps, g.who, b.objectId);
-          await audit("ms_org_mailbox_add", {
-            email: g.who.id,
-            headers: request.headers,
-            detail: { mailboxId: mid },
-          });
-          return json(200, { ok: true, mailboxId: mid });
-        }
-        case "mailbox-remove":
-          if (!Number.isInteger(id))
-            return json(400, { error: "mailboxId required" });
-          await svc.removeOrgMailbox(g.deps, g.who, id);
-          await audit("ms_org_mailbox_remove", {
-            email: g.who.id,
-            headers: request.headers,
-            detail: { mailboxId: id },
-          });
-          return json(200, { ok: true });
         case "check":
           if (!Number.isInteger(id))
             return json(400, { error: "mailboxId required" });
@@ -176,20 +158,9 @@ export const handleMsAction = createServerOnlyFn(
   },
 );
 
-export const handleMsDirectory = createServerOnlyFn(
-  async (request: Request) => {
-    const g = await guard(request);
-    if ("res" in g) return g.res;
-    try {
-      const { searchDirectory } = await import("@/server/ms/service");
-      const q = new URL(request.url).searchParams.get("q") ?? "";
-      return json(200, {
-        people: await searchDirectory(g.deps, g.who, q.slice(0, 100)),
-      });
-    } catch (e) {
-      return errorResponse(e);
-    }
-  },
+/** Former directory search: removed. */
+export const handleMsDirectory = createServerOnlyFn(async (_request: Request) =>
+  featureRemovedResponse(),
 );
 
 const cookiesOf = (request: Request) =>
@@ -218,12 +189,14 @@ export const handleMsConnectPage = createServerOnlyFn(
       );
     const invalid = (reason: string) =>
       htmlPage(
-        reason === "expired"
-          ? "This approval link has expired"
-          : reason === "used"
-            ? "This approval link was already used"
-            : "Approval link not recognized",
-        `<p>${reason === "expired" ? "Approval links are valid for seven days." : reason === "used" ? "Each approval link can be used once." : "Check that the whole link was copied."} Ask the person who sent it for a new link.</p>`,
+        reason === "removed"
+          ? "This approval is no longer offered"
+          : reason === "expired"
+            ? "This approval link has expired"
+            : reason === "used"
+              ? "This approval link was already used"
+              : "Approval link not recognized",
+        `<p>${reason === "removed" ? "Organization-wide mailbox access was removed from T Management; nothing needs to be approved." : reason === "expired" ? "Approval links are valid for seven days." : reason === "used" ? "Each approval link can be used once." : "Check that the whole link was copied."} Ask the person who sent it for a new link.</p>`,
         410,
       );
     try {
@@ -242,7 +215,7 @@ export const handleMsConnectPage = createServerOnlyFn(
       }
       const inv = await readInvitation(d, token);
       if (!inv.ok) return invalid(inv.reason);
-      const t = INVITE_TEXT[inv.invite.purpose];
+      const t = INVITE_TEXT.delegated_approval;
       const pinned = d.settings.tenantId
         ? `<p class="muted">This app only accepts approval for one specific organization (tenant ${esc(d.settings.tenantId)}).</p>`
         : "";
@@ -292,13 +265,13 @@ export const handleMsApproved = createServerOnlyFn(async (request: Request) => {
         `${o.clearCookie}=; Path=/microsoft/approved; Max-Age=0; HttpOnly; SameSite=Lax${isSecure(d.settings.publicUrl) ? "; Secure" : ""}`,
       );
     const back =
-      o.kind === "personal" || (o.kind === "org_consent" && viewerId)
+      o.kind === "personal"
         ? `<p><a class="btn" href="/settings">Return to T Management settings</a></p>`
         : `<p class="muted">You can close this window.</p>`;
     return htmlPage(
       o.title,
       `<p>${esc(o.message)}</p>${back}`,
-      o.ok ? 200 : 400,
+      o.code === "feature_removed" ? 410 : o.ok ? 200 : 400,
       headers,
     );
   } catch (e) {

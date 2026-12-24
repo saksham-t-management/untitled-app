@@ -15,7 +15,7 @@ export const LIST_LIMIT = 200;
 
 export type EmailMailboxState = {
   id: number;
-  kind: "personal" | "organization";
+  kind: "personal";
   name: string;
   address: string | null;
   status: string;
@@ -54,7 +54,7 @@ export async function emailState(d: MsDeps, who: Who) {
     };
   const rows = rowsOf<{
     id: number;
-    kind: "personal" | "organization";
+    kind: "personal";
     display_name: string | null;
     address: string | null;
     status: string;

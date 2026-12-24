@@ -19,13 +19,9 @@ import {
   splitQuoted,
 } from "@/server/ms/normalize";
 import {
-  addOrgMailbox,
   completeCallback,
   countMessages,
-  refreshDirectory,
-  removeOrgMailbox,
   searchMessages,
-  startOrgConsent,
   startPersonal,
   type Who,
 } from "@/server/ms/service";
@@ -126,6 +122,13 @@ const alice: Account = {
   upn: "alice@contoso.test",
 };
 const desk = "f0f0f0f0-0000-4000-8000-0000000000f0";
+/** Carol's own Microsoft account (formerly a "shared" mailbox; Update 1: personal only). */
+const deskAcct: Account = {
+  tid: T1,
+  oid: desk,
+  name: "Front Desk",
+  upn: "desk@contoso.test",
+};
 const A: Who = { id: "alice@practice.test" };
 const B: Who = { id: "admin@practice.test" };
 const C: Who = { id: "carol@practice.test" };
@@ -195,43 +198,30 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
       (await tdb.raw(`SELECT id FROM ms_mailboxes WHERE owner = $1`, [A.id]))[0]
         .id,
     );
-    const g = await startOrgConsent(d, B);
+    const g = await startPersonal(d, C);
     await completeCallback(
       d,
-      ms.adminConsent(g.url, T1),
+      ms.approve(g.url, deskAcct),
       { [g.cookie.name]: g.cookie.value },
-      B,
+      C,
     );
-    ms.setUsers(T1, [
-      {
-        id: desk,
-        displayName: "Front Desk",
-        mail: "desk@contoso.test",
-        userPrincipalName: "desk@contoso.test",
-        accountEnabled: true,
-      },
-      {
-        id: alice.oid,
-        displayName: "Alice Ng",
-        mail: "alice@contoso.test",
-        userPrincipalName: alice.upn,
-        accountEnabled: true,
-      },
-    ]);
+    shared = Number(
+      (await tdb.raw(`SELECT id FROM ms_mailboxes WHERE owner = $1`, [C.id]))[0]
+        .id,
+    );
   }, 120000);
   afterAll(async () => {
     await tdb?.drop();
   });
 
-  it("directory refresh runs as a background job", async () => {
+  it("the lane schedules personal mailboxes only; no directory refresh (Update 1)", async () => {
     const r = await mailTick(d, { workerId: "w1" });
-    expect(r.queued).toContain("msdir");
-    expect(
-      await tdb.raw(`SELECT COUNT(*)::int AS n FROM ms_directory_people`),
-    ).toEqual([{ n: 2 }]);
-    // The same round also polled Alice's (still empty) mailbox; start the import test fresh.
+    expect(r.queued).not.toContain("msdir");
+    expect(ms.mailLog.every((u) => u.startsWith(`${GRAPH}/me/`))).toBe(true);
+    // The same round also polled both (still empty) mailboxes; start the import tests fresh.
     await tdb.raw(`DELETE FROM ms_mailbox_sync`);
-    shared = await addOrgMailbox(d, B, desk);
+    await tdb.raw(`DELETE FROM ms_read_audit`);
+    ms.mailLog.length = 0;
   });
 
   it("multi-page delta with restart: checkpoint per page, bounded round, drafts/old mail skipped", async () => {
@@ -406,7 +396,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
       msg({ subject: "Desk 5" }),
     );
     ms.setMailHook((url) =>
-      url.includes(`/users/${desk}`) && url.includes("$skiptoken")
+      url.includes("$skiptoken") // only Carol's first import pages here
         ? new Response("{}", { status: 500 })
         : undefined,
     );
@@ -423,7 +413,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
     // One mailbox failing (403) never stops the others in the background lane.
     ms.deliver(alice.oid, msg({ subject: "Still arrives" }));
     ms.setMailHook((url) =>
-      url.includes(`/users/${desk}`)
+      url.includes("$skiptoken")
         ? new Response("{}", { status: 403 })
         : undefined,
     );
@@ -442,7 +432,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
         }),
       ]),
     );
-    // Recovery completes the shared import.
+    // Recovery completes Carol's import.
     expect(await syncMailbox(d, shared)).toMatchObject({ state: "complete" });
     expect((await listEmails(d, C, { mailboxId: shared }))?.total).toBe(5);
   });
@@ -455,8 +445,8 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
     await expect(requestMailboxCheck(d, C, personal)).rejects.toThrow(
       /only check your own/,
     );
-    await expect(requestMailboxCheck(d, C, shared)).rejects.toThrow(
-      /Only email administrators/,
+    await expect(requestMailboxCheck(d, A, shared)).rejects.toThrow(
+      /only check your own/,
     );
     const jobs = await tdb.raw(
       `SELECT COUNT(*)::int AS n FROM jobs WHERE kind = 'mail' AND office = $1 AND status IN ('queued','running')`,
@@ -466,16 +456,6 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
   });
 
   it("visibility across state, list, search, count and detail; zero Graph requests on page reads", async () => {
-    // Alice's own account also chosen as a shared mailbox: same Graph IDs, separate per-mailbox rows.
-    const orgAlice = await addOrgMailbox(d, B, alice.oid);
-    expect(await syncMailbox(d, orgAlice)).toMatchObject({ state: "complete" });
-    const ids = await tdb.raw(
-      `SELECT mailbox_id, COUNT(*)::int AS n FROM ms_messages WHERE subject = 'Lab result ready' GROUP BY mailbox_id ORDER BY mailbox_id`,
-    );
-    expect(ids.map((r) => Number(r.mailbox_id))).toEqual(
-      [personal, orgAlice].sort((x, y) => x - y),
-    );
-    await removeOrgMailbox(d, B, orgAlice);
     const [priv] = await tdb.raw(
       `SELECT id FROM ms_messages WHERE mailbox_id = $1 AND subject = 'Lab result ready'`,
       [personal],
@@ -483,9 +463,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
     const before = { ...ms.calls };
     // Owner.
     const sa = await emailState(d, A);
-    expect(sa.mailboxes.map((m) => m.id).sort()).toEqual(
-      [personal, shared].sort((x, y) => x - y),
-    );
+    expect(sa.mailboxes.map((m) => m.id)).toEqual([personal]);
     expect(
       (await listEmails(d, A, { q: "lab ready" }))?.rows.map((r) => r.subject),
     ).toEqual(["Lab result ready"]);
@@ -493,10 +471,11 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
     expect((await getEmail(d, A, Number(priv.id)))?.subject).toBe(
       "Lab result ready",
     );
-    // Administrator who is not the owner, and an ordinary user: shared only.
+    // Administrator (no mailbox of their own) and another user: only their own.
     for (const w of [B, C]) {
+      const own = w === C ? [shared] : [];
       const s = await emailState(d, w);
-      expect(s.mailboxes.map((m) => m.id)).toEqual([shared]);
+      expect(s.mailboxes.map((m) => m.id)).toEqual(own);
       expect(
         (await listEmails(d, w, {}))?.rows.every((r) => r.mailboxId === shared),
       ).toBe(true);
@@ -505,7 +484,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
       expect(await getEmail(d, w, Number(priv.id))).toBeNull();
       expect(await getEmail(d, w, 99999999)).toBeNull();
       expect(await searchMessages(d, w, "lab")).toEqual([]);
-      expect(await countMessages(d, w)).toBe(5);
+      expect(await countMessages(d, w)).toBe(w === C ? 5 : 0);
     }
     expect(await emailState(d, { id: null })).toMatchObject({
       mailboxes: [],
@@ -526,14 +505,17 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
 
   it("gateway refuses foreign continuation links and removed mailboxes before any request", async () => {
     const ctx = await openMailbox(d, shared);
-    const ok = `${GRAPH}/users/${desk}/mailFolders('AAMkADinboxFolderId0001')/messages/delta?$skiptoken=1`;
-    expect(validContinuation(d, ctx, ok)).toBe(true);
-    for (const bad of [
-      `https://evil.test/v1.0/users/${desk}/mailFolders/inbox/messages/delta`,
-      `${GRAPH}/users/${alice.oid}/mailFolders/inbox/messages/delta`,
-      `${GRAPH}/users/${desk}/mailFolders/sentitems/messages/delta`,
-      `${GRAPH}/users/${desk}/messages`,
+    expect(ctx.base).toBe(`${GRAPH}/me`);
+    for (const ok of [
+      `${GRAPH}/me/mailFolders('AAMkADinboxFolderId0001')/messages/delta?$skiptoken=1`,
       `${GRAPH}/me/mailFolders/inbox/messages/delta`,
+    ])
+      expect(validContinuation(d, ctx, ok), ok).toBe(true);
+    for (const bad of [
+      `https://evil.test/v1.0/me/mailFolders/inbox/messages/delta`,
+      `${GRAPH}/users/${alice.oid}/mailFolders/inbox/messages/delta`,
+      `${GRAPH}/me/mailFolders/sentitems/messages/delta`,
+      `${GRAPH}/me/messages`,
     ])
       expect(validContinuation(d, ctx, bad), bad).toBe(false);
     const n = ms.calls.mail;
@@ -607,6 +589,5 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
     expect(await mailTick(off, { workerId: "w4" })).toEqual({
       skipped: "not configured",
     });
-    expect(refreshDirectory).toBeTypeOf("function");
   });
 });

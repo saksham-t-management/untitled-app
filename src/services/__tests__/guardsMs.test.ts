@@ -12,7 +12,6 @@ describe("Microsoft 365 entry-point guards", () => {
     for (const n of [
       "handleMsStatus",
       "handleMsAction",
-      "handleMsDirectory",
       "handleEmailState",
       "handleEmailList",
       "handleEmailDetail",
@@ -20,6 +19,16 @@ describe("Microsoft 365 entry-point guards", () => {
       expect(get(n), n).toMatch(/await guard\(request\)/);
     expect(src).toMatch(
       /resolveViewer\(request\.headers\)[\s\S]*requireAppAccess\("read"\)/,
+    );
+  });
+  it("removed organization endpoints answer 410 before the guard and make no requests", () => {
+    expect(get("handleMsDirectory")).toMatch(/featureRemovedResponse\(\)/);
+    expect(get("handleMsDirectory")).not.toMatch(/guard|fetch|import\(/);
+    expect(get("handleMsAction")).toMatch(
+      /REMOVED_ACTIONS\.has\(action\)\) return featureRemovedResponse\(\);\s*const g = await guard/,
+    );
+    expect(src).not.toMatch(
+      /startOrgConsent|disconnectOrg|addOrgMailbox|searchDirectory/,
     );
   });
   it("public approval pages rely on invitation/flow checks, and the callback resolves the app user", () => {

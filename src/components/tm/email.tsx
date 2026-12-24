@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 type MailboxState = {
   id: number;
-  kind: "personal" | "organization";
+  kind: "personal";
   name: string;
   address: string | null;
   status: string;
@@ -430,7 +430,7 @@ export function EmailWorkspace() {
         <p className="font-medium">No mailboxes to show</p>
         <p className="text-[var(--tm-muted)]">
           {s.configured
-            ? "Connect your mailbox, or ask an email administrator to add shared mailboxes, in Settings → Microsoft 365."
+            ? "Connect your own mailbox in Settings → Microsoft 365."
             : "Microsoft 365 is not configured for this app."}
         </p>
       </div>

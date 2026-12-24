@@ -2,7 +2,9 @@
  * Microsoft identity platform and Graph calls (server-only): authorization
  * URLs with PKCE S256 and OIDC nonce, code redemption, validated ID tokens
  * (signature via the tenant's published keys, issuer, audience, nonce,
- * expiry), refresh-token rotation, client-credentials tokens and Graph reads.
+ * expiry), refresh-token rotation and Graph reads of the signed-in user's own
+ * data (/me). Delegated authorization only: application (client-credentials)
+ * tokens, organization-wide consent and other-user reads were removed in Update 1.
  * Error messages never contain tokens, codes or the client secret.
  */
 import {
@@ -39,7 +41,8 @@ export class MsError extends Error {
       | "graph"
       | "network"
       | "forbidden"
-      | "bad_request",
+      | "bad_request"
+      | "removed",
     message: string,
     public status?: number,
   ) {
@@ -48,9 +51,7 @@ export class MsError extends Error {
   }
 }
 
-const GRAPH_RESOURCE = "https://graph.microsoft.com";
 export const DELEGATED_SCOPE = MS_DELEGATED_SCOPES.join(" ");
-export const APP_SCOPE = `${GRAPH_RESOURCE}/.default`;
 
 const authorityFor = (s: MsSettings) => s.tenantId ?? s.linkAuthority;
 
@@ -74,20 +75,6 @@ export function personalAuthorizeUrl(
   return u.toString();
 }
 
-/** Organization (application permission) admin consent: /.default only. */
-export function orgConsentUrl(s: MsSettings, state: string): string {
-  const u = new URL(
-    `${s.loginUrl}/${s.tenantId ?? "organizations"}/v2.0/adminconsent`,
-  );
-  u.search = new URLSearchParams({
-    client_id: s.clientId,
-    scope: APP_SCOPE,
-    redirect_uri: s.redirectUri,
-    state,
-  }).toString();
-  return u.toString();
-}
-
 type TokenResponse = {
   access_token?: string;
   refresh_token?: string;
@@ -102,6 +89,16 @@ async function tokenRequest(
   form: Record<string, string>,
 ): Promise<TokenResponse> {
   const s = d.settings;
+  // Delegated grants with the fixed delegated scopes only.
+  if (
+    (form.grant_type !== "authorization_code" &&
+      form.grant_type !== "refresh_token") ||
+    form.scope !== DELEGATED_SCOPE
+  )
+    throw new MsError(
+      "removed",
+      "Only personal (delegated) Microsoft authorization is supported.",
+    );
   let res: Response;
   try {
     res = await d.fetch(`${s.loginUrl}/${authority}/oauth2/v2.0/token`, {
@@ -175,16 +172,6 @@ export function refreshDelegated(
     refresh_token: refreshToken,
     scope: DELEGATED_SCOPE,
   });
-}
-
-export async function appToken(d: MsDeps, tenantId: string): Promise<string> {
-  const t = await tokenRequest(d, tenantId, {
-    grant_type: "client_credentials",
-    scope: APP_SCOPE,
-  });
-  if (!t.access_token)
-    throw new MsError("invalid_token", "Microsoft returned no app token.");
-  return t.access_token;
 }
 
 const jwksCache = new Map<string, { at: number; set: JSONWebKeySet }>();
@@ -285,7 +272,14 @@ export async function verifyIdToken(
   };
 }
 
-/** GET from Graph; follows nothing implicitly. */
+/** Only the signed-in user's own resources (/me…) may be requested. */
+export function isOwnGraphUrl(graphUrl: string, url: string): boolean {
+  if (!url.startsWith(`${graphUrl}/`)) return false;
+  const rest = url.slice(graphUrl.length);
+  return /^\/me(?:[/?]|$)/.test(rest);
+}
+
+/** GET from Graph (/me only); follows nothing implicitly. */
 export async function graphGet<T>(
   d: MsDeps,
   accessToken: string,
@@ -293,10 +287,10 @@ export async function graphGet<T>(
 ): Promise<T> {
   const base = d.settings.graphUrl;
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${base}${pathOrUrl}`;
-  if (!url.startsWith(`${base}/`))
+  if (!isOwnGraphUrl(base, url))
     throw new MsError(
       "graph",
-      "Refusing to follow a link outside Microsoft Graph.",
+      "Refusing a Microsoft Graph request outside the signed-in user's own data.",
     );
   let res: Response;
   try {
@@ -322,27 +316,4 @@ export async function graphGet<T>(
       res.status,
     );
   return (await res.json()) as T;
-}
-
-/** All pages of a Graph collection (nextLink must stay inside Graph). */
-export async function graphAll<T>(
-  d: MsDeps,
-  accessToken: string,
-  path: string,
-  maxPages = 200,
-): Promise<T[]> {
-  const out: T[] = [];
-  let next: string | undefined = path;
-  for (let i = 0; next && i < maxPages; i++) {
-    const page: { value?: T[]; "@odata.nextLink"?: string } = await graphGet(
-      d,
-      accessToken,
-      next,
-    );
-    out.push(...(page.value ?? []));
-    next = page["@odata.nextLink"];
-  }
-  if (next)
-    throw new MsError("graph", "Directory is larger than the read limit.");
-  return out;
 }

@@ -11,7 +11,13 @@ export const MS_DELEGATED_SCOPES = [
   "User.Read",
   "Mail.Read",
 ] as const;
-export const MS_APP_PERMISSIONS = ["User.ReadBasic.All", "Mail.Read"] as const;
+/** Settings kept only so old deployments get an explanation (Update 1). */
+export const MS_DEPRECATED_SETTINGS = {
+  MS_TENANT_ID:
+    "Deprecated: no longer activates an organization connection or application authorization. If set, it only restricts personal sign-in to that tenant.",
+  DIRECTORY_REFRESH_HOURS:
+    "Obsolete: organization directory refresh was removed; this value is ignored and schedules nothing.",
+} as const;
 
 export type MsSettings = {
   configured: boolean;
@@ -26,7 +32,8 @@ export type MsSettings = {
   emailAdmins: string[];
   pollSec: number;
   backfillDays: number;
-  directoryRefreshHours: number;
+  /** Deprecated/obsolete variables that are set in this environment. */
+  deprecated: Array<keyof typeof MS_DEPRECATED_SETTINGS>;
   loginUrl: string;
   graphUrl: string;
   overridden: boolean;
@@ -48,13 +55,6 @@ export const MS_INT_SETTINGS = {
     min: 1,
     max: 365,
     purpose: "Days of mail read on first synchronization",
-  },
-  directoryRefreshHours: {
-    env: "DIRECTORY_REFRESH_HOURS",
-    def: 6,
-    min: 1,
-    max: 168,
-    purpose: "Organization directory refresh interval (hours)",
   },
 } as const;
 
@@ -154,6 +154,13 @@ export function parseMsSettings(env: EnvMap): {
     : missing.length
       ? `Not configured: set ${missing.join(", ")}.`
       : "Not configured: PUBLIC_URL is not a valid URL.";
+  const deprecated = (
+    Object.keys(MS_DEPRECATED_SETTINGS) as Array<
+      keyof typeof MS_DEPRECATED_SETTINGS
+    >
+  ).filter((k) => (env[k] ?? "").trim() !== "");
+  for (const k of deprecated)
+    warnings.push(`${k}: ${MS_DEPRECATED_SETTINGS[k]}`);
   if ((clientId || clientSecret) && !configured && reason)
     warnings.push(`Microsoft 365: ${reason}`);
   return {
@@ -169,7 +176,7 @@ export function parseMsSettings(env: EnvMap): {
       emailAdmins,
       pollSec: ints.pollSec,
       backfillDays: ints.backfillDays,
-      directoryRefreshHours: ints.directoryRefreshHours,
+      deprecated,
       loginUrl,
       graphUrl,
       overridden,

@@ -347,11 +347,7 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
         },
       ],
     });
-    // Mail: Alice's private mailbox, Carol's private mailbox, one shared mailbox.
-    await tdb.raw(
-      `INSERT INTO ms_org_connections (tenant_id, status, connected_by) VALUES ($1, 'connected', 'x')`,
-      [T1],
-    );
+    // Mail: Alice's private mailbox and two of Carol's own mailboxes (Update 1: personal only).
     const mb = async (kind: string, owner: string | null, oid: string) =>
       Number(
         (
@@ -363,7 +359,7 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
       );
     const aMb = await mb("personal", A.id, "oid-a");
     const cMb = await mb("personal", C.id, "oid-c");
-    const shared = await mb("organization", null, "oid-desk");
+    const shared = await mb("personal", C.id, "oid-desk");
     const msg = async (
       box: number,
       g: string,
@@ -656,17 +652,18 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
       ids.cPrivate,
     ]);
     expect(
-      (await s(A, { since: "2026-03-08", until: "2026-03-08" })).emails.map(
+      (await s(C, { since: "2026-03-08", until: "2026-03-08" })).emails.map(
         (e) => e.id,
       ),
     ).toEqual([ids.shared2]);
     expect(
-      (await s(A, { until: "2026-03-07" })).emails.map((e) => e.id),
+      (await s(C, { until: "2026-03-07" })).emails.map((e) => e.id),
     ).toEqual([ids.shared1]);
     expect(
-      (await s(A, { has_attachments: true })).emails.map((e) => e.id),
+      (await s(C, { has_attachments: true })).emails.map((e) => e.id),
     ).toEqual([ids.shared2]);
-    expect((await s(A, { from: "vendor" })).total).toBe(1);
+    expect((await s(C, { from: "vendor" })).total).toBe(1);
+    expect((await s(A, { from: "vendor" })).total).toBe(0);
     await expect(s(A, { limit: 51 })).rejects.toBeInstanceOf(ToolInputError);
     await expect(s(A, { mailbox: 1 })).rejects.toThrow(/Unknown field/);
     await expect(
@@ -686,9 +683,9 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
     const st = (await runTool(ctx(C), "email_stats", {
       group_by: "domain",
     })) as { groups: Array<{ key: string }>; total: number };
-    expect(st.total).toBe(4); // shared 3 + Carol's own 1; never Alice's private
+    expect(st.total).toBe(4); // Carol's two mailboxes (3 + 1); never Alice's private
     expect(st.groups.map((g) => g.key)).not.toContain("x.test@");
-    const days = (await runTool(ctx(A), "email_stats", {
+    const days = (await runTool(ctx(C), "email_stats", {
       group_by: "day",
       since: "2026-03-07",
       until: "2026-03-08",
@@ -940,7 +937,7 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
     expect(JSON.stringify(seen[0].messages)).not.toMatch(
       /Private crown|#\d+ open/,
     );
-    // Carol relies on a shared email, then that mailbox is removed: the old turn is withheld.
+    // Carol relies on an email, then that mailbox is removed: the old turn is withheld.
     const s2: Array<{ messages: ModelMessage[]; noTools: boolean }> = [];
     const c1 = collect();
     await runChatTurn(
@@ -960,7 +957,7 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
     );
     const sid = (c1.events[0] as { sessionId: number }).sessionId;
     await tdb.raw(
-      `UPDATE ms_mailboxes SET status = 'removed' WHERE kind = 'organization'`,
+      `UPDATE ms_mailboxes SET kind = 'organization' WHERE object_id = 'oid-desk'`,
     );
     const s3: Array<{ messages: ModelMessage[]; noTools: boolean }> = [];
     const c2 = collect();
@@ -979,7 +976,7 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
       withheld: true,
     });
     await tdb.raw(
-      `UPDATE ms_mailboxes SET status = 'active' WHERE kind = 'organization'`,
+      `UPDATE ms_mailboxes SET kind = 'personal' WHERE object_id = 'oid-desk'`,
     );
   });
 

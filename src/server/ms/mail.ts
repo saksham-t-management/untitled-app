@@ -2,22 +2,22 @@
  * Read-only Microsoft Graph mail gateway and background Inbox synchronization.
  *
  * Every mail request goes through `openMailbox` + `mailRead`: the mailbox is
- * resolved from Postgres (enabled, allowed), the path is built server-side
- * (/me for personal delegated authorization, /users/<stored directory id> for
- * organization authorization), continuation links are validated against the
+ * resolved from Postgres (enabled personal mailbox only), the path is built
+ * server-side (/me with the owner's delegated authorization), continuation links are validated against the
  * trusted Graph origin and the mailbox's own Inbox, only GET is ever issued,
  * and each request is recorded in ms_read_audit. Token exchanges live in
  * identity.ts and are not mail operations.
  */
 import { sql } from "drizzle-orm";
 import { createTaskQueue, type TaskKind } from "@/server/reports/tasks";
-import { appToken, MsError, type MsDeps, nowOf } from "@/server/ms/identity";
+import { MsError, type MsDeps, nowOf } from "@/server/ms/identity";
 import { normalizeGraphMessage } from "@/server/ms/normalize";
+import { ensureRetired } from "@/server/ms/retire";
 import { isEmailAdmin } from "@/lib/msSettings";
 import {
   delegatedAccessToken,
   logActivity,
-  refreshDirectory,
+  featureRemoved,
   type Who,
 } from "@/server/ms/service";
 
@@ -25,7 +25,8 @@ const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 const iso = (d: Date) => d.toISOString();
 
-export const MAIL_KINDS: TaskKind[] = ["mail", "msdir"];
+/** "msdir" (directory refresh) was removed; stale jobs of that kind are never claimed. */
+export const MAIL_KINDS: TaskKind[] = ["mail"];
 export const MAX_PAGES_PER_ROUND = 100;
 export const PAGE_SIZE = 50;
 const SELECT = [
@@ -65,9 +66,9 @@ export class DeltaGone extends Error {
 
 export type MailCtx = {
   mailboxId: number;
-  kind: "personal" | "organization";
+  kind: "personal";
   objectId: string;
-  /** Absolute Graph URL for this mailbox's root (…/me or …/users/<id>). */
+  /** Absolute Graph URL for this mailbox's root (…/me). */
   base: string;
   token: string;
   actor: string;
@@ -75,25 +76,22 @@ export type MailCtx = {
 
 type MbRow = {
   id: number;
-  kind: "personal" | "organization";
+  kind: string;
   tenant_id: string;
   object_id: string;
   owner: string | null;
   status: string;
-  org_ok: boolean;
 };
 
 async function readMailbox(d: MsDeps, id: number) {
   return rowsOf<MbRow>(
-    await d.db.execute(sql`SELECT m.id, m.kind, m.tenant_id, m.object_id, m.owner, m.status,
-      EXISTS (SELECT 1 FROM ms_org_connections o WHERE o.status = 'connected' AND o.tenant_id = m.tenant_id) AS org_ok
+    await d.db.execute(sql`SELECT m.id, m.kind, m.tenant_id, m.object_id, m.owner, m.status
       FROM ms_mailboxes m WHERE m.id = ${id}`),
   )[0];
 }
+/** Only an active personal mailbox with an owner is ever enabled. */
 const enabled = (m: MbRow | undefined) =>
-  !!m &&
-  m.status === "active" &&
-  (m.kind === "personal" ? !!m.owner : m.org_ok);
+  !!m && m.kind === "personal" && m.status === "active" && !!m.owner;
 
 /** Resolve an enabled, allowed mailbox and its own authorization. Refuses before any request. */
 export async function openMailbox(
@@ -103,28 +101,12 @@ export async function openMailbox(
 ): Promise<MailCtx> {
   const m = await readMailbox(d, id);
   if (!enabled(m) || !m) throw new MailboxUnavailable();
-  const g = d.settings.graphUrl;
-  if (m.kind === "personal") {
-    const token = await delegatedAccessToken(d, m.id);
-    return {
-      mailboxId: m.id,
-      kind: m.kind,
-      objectId: m.object_id,
-      base: `${g}/me`,
-      token,
-      actor,
-    };
-  }
-  if (d.settings.tenantId && m.tenant_id !== d.settings.tenantId)
-    throw new MailboxUnavailable(
-      "Mailbox belongs to a different tenant than MS_TENANT_ID.",
-    );
-  const token = await appToken(d, m.tenant_id);
+  const token = await delegatedAccessToken(d, m.id);
   return {
     mailboxId: m.id,
-    kind: m.kind,
+    kind: "personal",
     objectId: m.object_id,
-    base: `${g}/users/${encodeURIComponent(m.object_id)}`,
+    base: `${d.settings.graphUrl}/me`,
     token,
     actor,
   };
@@ -157,9 +139,9 @@ export function validContinuation(
     );
   if (!m) return false;
   const who = m[2]?.toLowerCase();
-  if (ctx.kind === "personal") {
-    if (who && who !== ctx.objectId) return false;
-  } else if (who !== ctx.objectId) return false;
+  // Personal only: /me, or Graph's own-account form of it (/users/<own id>).
+  if (ctx.kind !== "personal") return false;
+  if (who && who !== ctx.objectId) return false;
   const folder = (m[3] ?? m[4] ?? "").toLowerCase();
   // "inbox" well-known name, or the opaque folder ID Graph substitutes for it.
   return (
@@ -202,7 +184,7 @@ export async function mailRead(
   "@odata.nextLink"?: string;
   "@odata.deltaLink"?: string;
 }> {
-  if (!validContinuation(d, ctx, url)) {
+  if (ctx.kind !== "personal" || !validContinuation(d, ctx, url)) {
     await audit(d, ctx, op, "refused", null);
     throw new MsError(
       "graph",
@@ -485,9 +467,7 @@ export async function dueMailboxes(d: MsDeps): Promise<number[]> {
   const now = iso(nowOf(d));
   return rowsOf<{ id: number }>(
     await d.db.execute(sql`SELECT m.id FROM ms_mailboxes m LEFT JOIN ms_mailbox_sync s ON s.mailbox_id = m.id
-      WHERE m.status = 'active' AND (
-        (m.kind = 'personal' AND m.owner IS NOT NULL) OR
-        (m.kind = 'organization' AND EXISTS (SELECT 1 FROM ms_org_connections o WHERE o.status = 'connected' AND o.tenant_id = m.tenant_id)))
+      WHERE m.status = 'active' AND m.kind = 'personal' AND m.owner IS NOT NULL
         AND (s.mailbox_id IS NULL OR s.retry_after IS NULL OR s.retry_after <= ${now})
         AND (s.mailbox_id IS NULL OR s.state IN ('new', 'importing', 'incomplete') OR s.last_attempt_at IS NULL OR s.last_attempt_at <= ${before})
       ORDER BY m.id`),
@@ -504,7 +484,7 @@ export async function queueMailboxCheck(
   return q.enqueue("mail", String(mailboxId), { reason: "check now", by }, 5);
 }
 
-/** "Check now" with the same permissions as before: owner (or admin) for personal, admins for shared. */
+/** "Check now": the owner, or an email administrator (status only; never mail contents). */
 export async function requestMailboxCheck(d: MsDeps, who: Who, id: number) {
   if (!who.id) throw new MsError("forbidden", "Sign in to check a mailbox.");
   if (!d.settings.configured)
@@ -514,14 +494,10 @@ export async function requestMailboxCheck(d: MsDeps, who: Who, id: number) {
     );
   const m = await readMailbox(d, id);
   if (!m) throw new MsError("bad_request", "Mailbox not found.");
+  if (m.kind !== "personal") throw featureRemoved();
   const admin = isEmailAdmin(d.settings, who.id);
-  if (m.kind === "personal" && m.owner !== who.id && !admin)
+  if (m.owner !== who.id && !admin)
     throw new MsError("forbidden", "You can only check your own mailbox.");
-  if (m.kind === "organization" && !admin)
-    throw new MsError(
-      "forbidden",
-      "Only email administrators can manage the organization connection.",
-    );
   if (!enabled(m))
     throw new MsError(
       "bad_request",
@@ -538,34 +514,19 @@ export async function requestMailboxCheck(d: MsDeps, who: Who, id: number) {
 }
 
 /**
- * Background lane: schedule the directory and due mailboxes, then drain
- * mail jobs. Each mailbox is its own job; one failure never stops the others.
+ * Background lane: retire leftover organization state (once), schedule due
+ * personal mailboxes, then drain mail jobs. Each mailbox is its own job; one failure never stops the others.
  */
 export async function mailTick(
   d: MsDeps,
   opts: { workerId: string; leaseSec?: number; maxJobs?: number },
 ) {
+  await ensureRetired(d);
   if (!d.settings.configured) return { skipped: "not configured" };
   const q = createTaskQueue(d.db, MAIL_KINDS);
   const lease = opts.leaseSec ?? 300;
   await q.recover();
   const queued: string[] = [];
-  const org = rowsOf<{ tenant_id: string }>(
-    await d.db.execute(
-      sql`SELECT tenant_id FROM ms_org_connections WHERE status = 'connected'`,
-    ),
-  )[0];
-  if (org) {
-    const j = rowsOf<{ next_run_at: string | null }>(
-      await d.db.execute(
-        sql`SELECT next_run_at FROM ms_jobs WHERE key = 'directory'`,
-      ),
-    )[0];
-    if (!j?.next_run_at || Date.parse(j.next_run_at) <= nowOf(d).getTime()) {
-      await q.enqueue("msdir", "org", { reason: "schedule" }, 20);
-      queued.push("msdir");
-    }
-  }
   for (const id of await dueMailboxes(d)) {
     await q.enqueue("mail", String(id), { reason: "poll" }, 50);
     queued.push(`mail:${id}`);
@@ -575,12 +536,6 @@ export async function mailTick(
     const t = await q.claim(opts.workerId, lease);
     if (!t) break;
     try {
-      if (t.kind === "msdir") {
-        const r = await refreshDirectory(d);
-        await q.complete(t.id, opts.workerId, r);
-        results.push({ kind: t.kind, office: t.office, result: r });
-        continue;
-      }
       const r = await syncMailbox(d, Number(t.office), {
         onPage: async () => {
           await q.heartbeat(t.id, opts.workerId, lease);
