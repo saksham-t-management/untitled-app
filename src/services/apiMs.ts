@@ -38,7 +38,8 @@ const errorResponse = createServerOnlyFn(async (e: unknown) => {
 const guard = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return { res: json(v.status, { error: v.error }) } as const;
+  if (!v.ok)
+    return { res: json(v.status, { error: v.error, code: v.code }) } as const;
   try {
     const { requireAppAccess } = await import("@/server/protectedServerFn");
     await requireAppAccess("read");
@@ -60,6 +61,7 @@ const guard = createServerOnlyFn(async (request: Request) => {
       ip: await requestClientIp(request.headers),
     },
     deps: await getMsDeps(),
+    principalId: v.principalId,
   } as const;
 });
 
@@ -355,7 +357,17 @@ const chatGuard = createServerOnlyFn(async (request: Request) => {
   const g = await guard(request);
   if ("res" in g) return { res: g.res } as const;
   const { getChatDeps } = await import("@/server/ms/runtime");
-  return { who: g.who, chat: await getChatDeps() } as const;
+  const { stillActive } = await import("@/server/core");
+  const principalId = g.principalId;
+  return {
+    who: g.who,
+    // Application access is re-read (never cached) at every model step and
+    // tool dispatch, and on a timer while a reply streams.
+    chat: {
+      ...(await getChatDeps()),
+      checkAccess: () => stillActive(principalId),
+    },
+  } as const;
 });
 
 /** Assistant availability (no model call beyond the cached availability check). */
@@ -376,6 +388,10 @@ export const handleChatStatus = createServerOnlyFn(async (request: Request) => {
   }
 });
 
+const ACCESS_RECHECK_MS = 2000;
+const ACCESS_REVOKED_MESSAGE =
+  "Your access to T Management has been disabled; the reply was stopped.";
+
 /** POST /api/email/chat — Server-Sent Events: session, status, text, notice, done, error. */
 export const handleChat = createServerOnlyFn(async (request: Request) => {
   const g = await chatGuard(request);
@@ -385,6 +401,15 @@ export const handleChat = createServerOnlyFn(async (request: Request) => {
   const enc = new TextEncoder();
   const ctrl = new AbortController();
   request.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
+  let revoked = false;
+  const watch = setInterval(() => {
+    void g.chat.checkAccess().then((ok) => {
+      if (!ok && !ctrl.signal.aborted) {
+        revoked = true;
+        ctrl.abort();
+      }
+    });
+  }, ACCESS_RECHECK_MS);
   const stream = new ReadableStream<Uint8Array>({
     async start(c) {
       const send = (e: { type: string } & Record<string, unknown>) => {
@@ -411,6 +436,8 @@ export const handleChat = createServerOnlyFn(async (request: Request) => {
           message: "The assistant could not complete this answer.",
         });
       } finally {
+        clearInterval(watch);
+        if (revoked) send({ type: "error", message: ACCESS_REVOKED_MESSAGE });
         try {
           c.close();
         } catch {
@@ -419,6 +446,7 @@ export const handleChat = createServerOnlyFn(async (request: Request) => {
       }
     },
     cancel() {
+      clearInterval(watch);
       ctrl.abort();
     },
   });

@@ -85,6 +85,13 @@
       "when": 1798110436454,
       "tag": "0011_clear_marten_broadcloak",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798114577248,
+      "tag": "0012_colorful_titania",
+      "breakpoints": true
     }
   ]
 }

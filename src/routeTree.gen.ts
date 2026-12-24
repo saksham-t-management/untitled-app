@@ -17,6 +17,7 @@ import { Route as ProtectedIndexRouteImport } from './routes/_protected/index'
 import { Route as ProtectedEmailRouteImport } from './routes/_protected/email'
 import { Route as ProtectedPayrollRouteImport } from './routes/_protected/payroll'
 import { Route as ProtectedSettingsRouteImport } from './routes/_protected/settings'
+import { Route as ApiAccountsRouteImport } from './routes/api.accounts'
 import { Route as ApiArAgingRouteImport } from './routes/api.ar-aging'
 import { Route as ApiDailySnapshotRouteImport } from './routes/api.daily-snapshot'
 import { Route as ApiDailySnapshotDotpdfRouteImport } from './routes/api.daily-snapshot[.]pdf'
@@ -92,6 +93,11 @@ const ProtectedSettingsRoute = ProtectedSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => ProtectedRoute,
+} as any)
+const ApiAccountsRoute = ApiAccountsRouteImport.update({
+  id: '/api/accounts',
+  path: '/api/accounts',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiArAgingRoute = ApiArAgingRouteImport.update({
   id: '/api/ar-aging',
@@ -283,6 +289,7 @@ export interface FileRoutesByFullPath {
   '/email': typeof ProtectedEmailRoute
   '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
   '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
   '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
@@ -327,6 +334,7 @@ export interface FileRoutesByTo {
   '/email': typeof ProtectedEmailRoute
   '/payroll': typeof ProtectedPayrollRoute
   '/settings': typeof ProtectedSettingsRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
   '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
   '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
@@ -374,6 +382,7 @@ export interface FileRoutesById {
   '/_protected/email': typeof ProtectedEmailRoute
   '/_protected/payroll': typeof ProtectedPayrollRoute
   '/_protected/settings': typeof ProtectedSettingsRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/ar-aging': typeof ApiArAgingRoute
   '/api/daily-snapshot': typeof ApiDailySnapshotRouteWithChildren
   '/api/daily-snapshot.pdf': typeof ApiDailySnapshotDotpdfRoute
@@ -422,6 +431,7 @@ export interface FileRouteTypes {
     | '/email'
     | '/payroll'
     | '/settings'
+    | '/api/accounts'
     | '/api/ar-aging'
     | '/api/daily-snapshot'
     | '/api/daily-snapshot.pdf'
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/email'
     | '/payroll'
     | '/settings'
+    | '/api/accounts'
     | '/api/ar-aging'
     | '/api/daily-snapshot'
     | '/api/daily-snapshot.pdf'
@@ -512,6 +523,7 @@ export interface FileRouteTypes {
     | '/_protected/email'
     | '/_protected/payroll'
     | '/_protected/settings'
+    | '/api/accounts'
     | '/api/ar-aging'
     | '/api/daily-snapshot'
     | '/api/daily-snapshot.pdf'
@@ -556,6 +568,7 @@ export interface RootRouteChildren {
   HealthzRoute: typeof HealthzRoute
   IframeAuthRoute: typeof IframeAuthRoute
   SignInRoute: typeof SignInRoute
+  ApiAccountsRoute: typeof ApiAccountsRoute
   ApiArAgingRoute: typeof ApiArAgingRoute
   ApiDailySnapshotRoute: typeof ApiDailySnapshotRouteWithChildren
   ApiDailySnapshotDotpdfRoute: typeof ApiDailySnapshotDotpdfRoute
@@ -640,6 +653,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof ProtectedSettingsRouteImport
       parentRoute: typeof ProtectedRoute
+    }
+    '/api/accounts': {
+      id: '/api/accounts'
+      path: '/api/accounts'
+      fullPath: '/api/accounts'
+      preLoaderRoute: typeof ApiAccountsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/ar-aging': {
       id: '/api/ar-aging'
@@ -1019,6 +1039,7 @@ const rootRouteChildren: RootRouteChildren = {
   HealthzRoute: HealthzRoute,
   IframeAuthRoute: IframeAuthRoute,
   SignInRoute: SignInRoute,
+  ApiAccountsRoute: ApiAccountsRoute,
   ApiArAgingRoute: ApiArAgingRoute,
   ApiDailySnapshotRoute: ApiDailySnapshotRouteWithChildren,
   ApiDailySnapshotDotpdfRoute: ApiDailySnapshotDotpdfRoute,

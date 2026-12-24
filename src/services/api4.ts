@@ -28,7 +28,8 @@ const dbFailure = (e: unknown) => {
 const guard = createServerOnlyFn(async (request: Request, write: boolean) => {
   const { resolveViewer } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return { res: json(v.status, { error: v.error }) } as const;
+  if (!v.ok)
+    return { res: json(v.status, { error: v.error, code: v.code }) } as const;
   if (write) {
     try {
       const { requireAppAccess } = await import("@/server/protectedServerFn");

@@ -1,3 +1,4 @@
+import { parseAccessSettings } from "@/lib/accessSettings";
 import { parseAssistantSettings } from "@/lib/assistantSettings";
 import { parseIpSettings, resolveClientIp } from "@/lib/clientIp";
 import { parseMsSettings } from "@/lib/msSettings";
@@ -101,6 +102,10 @@ export function validateConfig(env: EnvMap): ConfigReport {
   warnings.push(...ms.warnings);
   if (isPlaceholder(env.MS_CLIENT_SECRET))
     errors.push("MS_CLIENT_SECRET is a placeholder value.");
+
+  const acc = parseAccessSettings(env);
+  errors.push(...acc.errors);
+  warnings.push(...acc.warnings);
 
   const s4 = parseStage4Settings(env);
   errors.push(...s4.errors);

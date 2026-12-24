@@ -57,7 +57,12 @@ export type ChatDeps = {
   offices: ToolOffice[];
   model: () => Promise<ModelAvailability>;
   now?: () => Date;
+  /** Update 4: live application-access recheck (true = still active). */
+  checkAccess?: () => Promise<boolean>;
 };
+
+export const ACCESS_REVOKED_MESSAGE =
+  "Your access to T Management has been disabled; the reply was stopped.";
 
 /** A persisted completed turn: plain texts plus the email IDs whose content it relied on. */
 export type StoredTurn = {
@@ -78,6 +83,10 @@ const STATUS: Record<string, string> = {
 
 class Cancelled extends Error {
   name = "Cancelled";
+}
+
+class AccessRevoked extends Error {
+  name = "AccessRevoked";
 }
 
 /** Email IDs (from a list) that the viewer can still see. */
@@ -191,6 +200,18 @@ export async function runChatTurn(
   const now = (deps.now ?? (() => new Date()))();
   if (!who.id) {
     emit({ type: "error", message: "Sign in to use the assistant." });
+    return { ok: false };
+  }
+  // Fails closed: an error while checking counts as revoked.
+  const ensureActive = async () => {
+    if (!deps.checkAccess) return;
+    const ok = await deps.checkAccess().catch(() => false);
+    if (!ok) throw new AccessRevoked();
+  };
+  try {
+    await ensureActive();
+  } catch {
+    emit({ type: "error", message: ACCESS_REVOKED_MESSAGE });
     return { ok: false };
   }
   const message = typeof req.message === "string" ? req.message.trim() : "";
@@ -332,6 +353,7 @@ export async function runChatTurn(
     const usage = { input: 0, output: 0, context: 0 };
     for (let step = 1; step <= MAX_STEPS; step++) {
       if (signal.aborted) throw new Cancelled();
+      await ensureActive();
       const noTools = step === MAX_STEPS || malformed > MAX_MALFORMED;
       if (noTools && step > 1)
         emit({ type: "status", text: "Writing the answer…" });
@@ -359,6 +381,8 @@ export async function runChatTurn(
       for (const c of calls) {
         if (signal.aborted) throw new Cancelled();
         if (c.type !== "tool_use") continue;
+        // Recheck before every tool dispatch: no further reads once disabled.
+        await ensureActive();
         emit({ type: "status", text: STATUS[c.name] ?? "Working…" });
         try {
           const out = await runTool(
@@ -418,6 +442,7 @@ export async function runChatTurn(
       }
     }
     if (signal.aborted) throw new Cancelled();
+    await ensureActive();
     if (!answer.trim()) throw new ModelError("empty answer");
     if (usage.context >= LONG_CHAT_TOKENS)
       emit({
@@ -445,6 +470,10 @@ export async function runChatTurn(
   } catch (e) {
     await release().catch(() => undefined);
     // Access entries already written stay recorded; no partial exchange is saved.
+    if (e instanceof AccessRevoked) {
+      emit({ type: "error", message: ACCESS_REVOKED_MESSAGE });
+      return { ok: false };
+    }
     if (e instanceof Cancelled || signal.aborted) return { ok: false };
     if (e instanceof AccessLogUnavailable) {
       emit({

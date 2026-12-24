@@ -3,7 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (Update 3): 38 test files, **370 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). (Correction: the Update 2 run below was 37 files, not 38; its test count was correct.) `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migrations `0010` (access log table) and `0011` (search last-seen column) applied to the development database; nothing reset. `bun run build` not run (not requested).
+Test run (Update 4): 39 test files, **384 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0012` (application access tables) applied to the development database; nothing reset. `bun run build` not run (not requested).
+
+Previous run (Update 3): 38 test files, **370 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). (Correction: the Update 2 run below was 37 files, not 38; its test count was correct.) `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migrations `0010` (access log table) and `0011` (search last-seen column) applied to the development database; nothing reset. `bun run build` not run (not requested).
 
 Previous run (Update 2): 38 test files, **356 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0009` applied to the development database (adds `ms_invitations.revoked_at`; nothing reset). `bun run build` not run (not requested).
 
@@ -19,6 +21,49 @@ Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from 
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
+
+## Update 4 — application access approval and disabling (on AIS sign-in)
+
+AIS keeps authentication. No password store, `AUTH_USERS`/`AUTH_SECRET` login, email-code sign-in, imported legacy passwords, hashes or bearer tokens were added. What was added is an **authorization** record per verified AIS principal. Nothing here is Live- or Browser-tested; mail used the 127.0.0.1 SMTP capture service and the model was simulated.
+
+Why not platform membership alone: AIS app invitations decide who may open the app (`assertAppAccess` → `/api/v1/users/me`), but expose no pending/approve/decline queue, no request time/IP, no decision history and no app-side "disable" to this app. So the app keeps its own small record and AIS invitation checks still run first.
+
+| Requirement | Code | Tests (run, passing) | Implemented | Controlled-tested |
+|---|---|---|---|---|
+| Tables `app_access` (principal id from the AIS session, verified email, name, `pending/active/disabled/declined`, request time, request IP from the shared trusted-IP resolver, decision actor/time, notice outcomes) and append-only `app_access_events` (action, actor, from→to, note, IP). No credentials of any kind | `src/server/db/accessSchema.ts`, migration 0012 | `access.test.ts` | Yes | Yes |
+| Every request: AIS session (unchanged) → ALLOWED_EMAIL_DOMAINS (unchanged) → **application access must be `active`**. A first sign-in creates a `pending` request (one row per principal, `ON CONFLICT` so concurrent first requests create one row and one notice). Domain allowlisting never approves. Fails closed (503) if the record cannot be read | `resolveViewer`, `applicationAccess` (`src/server/core.ts`), `ensureAccess` | `access.test.ts` | Yes | Yes |
+| Pending/declined/disabled get 403 with `code: access_pending/declined/disabled` and no client data; pages show an access screen (status, email, request time, platform **Sign out**) instead of the app | `TmShell` `AccessStateScreen` | `access.test.ts` (static) | Yes | Server side; screen not browser-tested |
+| Applies everywhere `resolveViewer`/`requireViewer` already ran: every server function (`appService.ts`), dashboards/reports, CSV and PDF downloads, Settings mutations (`api4.ts`), inbox/message/state, email access log, Microsoft personal connection actions and its callback binding (`apiMs.ts`), chat/sessions, `/api/me`, `/api/locations`; `/healthz` shows office detail only to active viewers. Original checks (platform `requireAppAccess`, domain, email-admin, owner) are unchanged | `api.ts`, `api4.ts`, `apiMs.ts`, `appService.ts` | `access.test.ts`, `guards*.test.ts`, `integration5e.test.ts` (now includes `apiAccess.ts`) | Yes | Yes |
+| Immediate disabling: no positive cache in the app gate — status is read from the database on every request, so the next request after "Disable" is refused while the AIS session is still signed in | `applicationAccess`, `accessStatusOf` | `access.test.ts` | Yes | Yes |
+| Long-running chat: access rechecked before the turn, before every model step, before **every tool dispatch**, and before saving; plus a 2-second watcher on the stream that aborts the reply. On revocation: no further tool reads, nothing saved, error "access has been disabled" | `runChatTurn` `checkAccess`, `handleChat` | `access.test.ts` (disable mid-turn → second tool never runs, no save; next turn refused) | Yes | Yes |
+| Settings → Accounts (account administrators only): pending first, Approve / Decline / Disable / Re-enable, request time and IP, decision actor/time, notice outcomes, administrator count, decision history | `src/components/tm/accounts.tsx`, `GET/POST /api/accounts` (`apiAccess.ts`) | `access.test.ts` | Yes | Server side; UI type-checked only |
+| Server-side rules: actor must be in `ACCOUNT_ADMINS` (fallback `EMAIL_ADMINS` when absent), matched to the verified platform email, **and** currently active; platform write access for decisions; compare-and-set transitions; no decisions on one's own record (no self-approval, no self-disable); disabling refused if no other usable administrator would remain, serialized with an advisory lock (concurrent mutual disables → exactly one succeeds) | `decideAccess`, `assertAccountAdmin` | `access.test.ts` | Yes | Yes |
+| Notices: new request → account administrators; approval → the person; through the existing SMTP mailer. No client data in either. Outcome (`sent` / `failed: …` / `skipped: …`) stored on the record, in history and shown in Settings | `notifyAdminsOfRequest`, `notifyApproved` | `access.test.ts` (capture service, forced 451 failure, mail unconfigured) | Yes | Yes |
+| Bootstrap of existing users: only the reviewed list `ACCESS_BOOTSTRAP_MEMBERS` (full addresses; domains/wildcards rejected as configuration errors) and the configured account administrators are activated, once, at their next sign-in and only when no record exists; recorded as `bootstrap` with the config source as actor. Never re-enables a disabled/declined record. Unknown users, domain matches and Microsoft mailbox owners are **not** approved | `ensureAccess`, `parseAccessSettings` | `access.test.ts` | Yes | Yes |
+| Public/background paths keep their own controls: `/healthz`, Microsoft invitation link page and callback, cron (`SYNC_CRON_SECRET`) | unchanged | `integration5e.test.ts` | Yes | Yes |
+
+Deployment steps: (1) set `ACCOUNT_ADMINS`; (2) review the current platform members who legitimately used T Management and list them in `ACCESS_BOOTSTRAP_MEMBERS`; (3) deploy (migration 0012); (4) after those people have signed in once, remove `ACCESS_BOOTSTRAP_MEMBERS`. Everyone else appears as pending in Settings → Accounts.
+
+### Original verification controls → authentication layer (AIS)
+
+The original's six-digit codes, three code requests per email per hour, ten wrong guesses per email per hour, per-code expiry and attempt limits and per-IP throttling belong to sign-in, which AIS owns. This app does not implement custom OTP to imitate them.
+
+| Original control | Status here |
+|---|---|
+| Six-digit email codes | **Platform-managed / unverified.** AIS performs sign-in; its method and code format are not documented to this app |
+| 3 code requests per email per hour | **Unverified.** No AIS setting or documentation available to the app; confirm with AIS or record as a required configuration step |
+| 10 wrong guesses per email per hour | **Unverified** (as above) |
+| Per-code expiry / attempt limits | **Unverified** (as above) |
+| Per-IP throttling of sign-in | **Unverified** (as above). The app has no sign-in endpoint to throttle |
+| Session revocation | AIS invitations: the platform check caches a positive result for up to **15 seconds per server instance** (`ACCESS_CACHE_TTL_MS` in the read-only platform base). App-level Disable is immediate (no cache). Signing out uses the platform sign-out for this app only; it does not invalidate other AIS sessions |
+
+Other limitations: the platform's own tRPC passthroughs (sign-out, connectors, workflows) are not gated by app approval; T Management does not use them to read client data. The access screen and Accounts panel have not been viewed in a browser. Request IP is the direct peer unless `CLIENT_IP_SOURCE` is configured (see Update 3).
+
+Platform record: the app was registered with AIS as managing its own access (`rbac_enabled = true`), so the platform will warn before making it public.
+
+Tests added: `src/server/access/__tests__/access.test.ts` (14). `integration5e.test.ts` now also scans `apiAccess.ts`. No existing assertion removed.
+
+Not done (by instruction): Update 5.
 
 ## Update 3 — Email access log
 
@@ -44,7 +89,7 @@ Unknown: whether the AIS proxy overwrites forwarding headers is not documented t
 
 Tests changed: new `src/server/assistant/__tests__/accessLog.test.ts` (14). `stage1.test.ts`: the old "first X-Forwarded-For hop" assertion now expects untrusted forwarding to be ignored. Assistant tests pass a server-side chat correlation to tools.
 
-Not done (by instruction): Update 4.
+Not done at the time (by instruction): Update 4.
 
 ## Update 2 — customer approval links and client-secret-independent token storage
 

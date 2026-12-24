@@ -55,7 +55,7 @@ export const handleHealth = createServerOnlyFn(async (request: Request) => {
 export const handleMe = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer, audit } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   await audit("session_seen", { email: v.email, headers: request.headers });
   return json(200, v);
 });
@@ -63,7 +63,7 @@ export const handleMe = createServerOnlyFn(async (request: Request) => {
 export const handleLocations = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer, locationsPayload } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   return json(200, await locationsPayload());
 });
 
@@ -120,7 +120,7 @@ const wantsRefresh = (url: URL) =>
 export const handleSync = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   const { collectStatuses } = await import("@/server/sync/status");
   const { runtimeState } = await import("@/server/sync/runtime");
   try {
@@ -138,7 +138,7 @@ export const handleSync = createServerOnlyFn(async (request: Request) => {
 export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer, audit } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   const url = new URL(request.url);
   const slug = url.searchParams.get("location");
   if (!slug) return json(400, { error: "location is required" });
@@ -200,7 +200,7 @@ export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
 export const handleOverview = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer, audit } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   const url = new URL(request.url);
   const { collectStatuses, requestRefresh } = await import(
     "@/server/sync/status"
@@ -280,7 +280,7 @@ export const overviewPayload = createServerOnlyFn(
 export const handleArAging = createServerOnlyFn(async (request: Request) => {
   const { resolveViewer, audit } = await import("@/server/core");
   const v = await resolveViewer(request.headers);
-  if (!v.ok) return json(v.status, { error: v.error });
+  if (!v.ok) return json(v.status, { error: v.error, code: v.code });
   const url = new URL(request.url);
   const slug = url.searchParams.get("location");
   if (!slug) return json(400, { error: "location is required" });

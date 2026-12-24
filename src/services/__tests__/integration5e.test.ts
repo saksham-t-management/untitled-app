@@ -7,7 +7,7 @@ import { MS_DELEGATED_SCOPES } from "@/lib/msSettings";
 import { DELEGATED_SCOPE } from "@/server/ms/identity";
 
 const read = (f: string) => readFileSync(f, "utf8");
-const SERVICES = ["api.ts", "api4.ts", "apiMs.ts"]
+const SERVICES = ["api.ts", "api4.ts", "apiMs.ts", "apiAccess.ts"]
   .map((f) => read(`src/services/${f}`))
   .join("\n");
 const defOf = (name: string) => {

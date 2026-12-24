@@ -28,7 +28,13 @@ export function validateRangeSearch(s: Record<string, unknown>): RangeSearch {
 }
 
 export function useAppState() {
-  return useQuery({ queryKey: ["app-state"], queryFn: () => getAppState() });
+  // Rechecked periodically so a disabled account sees the access screen.
+  return useQuery({
+    queryKey: ["app-state"],
+    queryFn: () => getAppState(),
+    refetchInterval: 60000,
+    refetchOnWindowFocus: true,
+  });
 }
 
 /** Polls operational sync status; reloads app data when a publication changes. */
@@ -159,6 +165,58 @@ export function Wordmark() {
   );
 }
 
+const ACCESS_TITLE = {
+  access_pending: "Access requested",
+  access_declined: "Access request declined",
+  access_disabled: "Access disabled",
+} as const;
+
+/** Minimal status page for signed-in people without active access. No client data. */
+function AccessStateScreen(p: {
+  code: keyof typeof ACCESS_TITLE;
+  message: string;
+  email: string | null;
+  requestedAt: string | null;
+  onSignOut: () => void;
+  signingOut: boolean;
+}) {
+  return (
+    <div data-flush className="tm h-full overflow-auto">
+      <div className="mx-auto flex w-full max-w-[520px] flex-col gap-4 px-5 py-16">
+        <Wordmark />
+        <Panel title={ACCESS_TITLE[p.code]}>
+          <div className="space-y-3 text-[13px]">
+            <Pill tone={p.code === "access_pending" ? "warn" : "bad"}>
+              {p.code === "access_pending"
+                ? "Pending approval"
+                : p.code === "access_declined"
+                  ? "Declined"
+                  : "Disabled"}
+            </Pill>
+            <p>{p.message}</p>
+            {p.email && (
+              <p className="text-xs text-[var(--tm-muted)]">
+                Signed in as {p.email}
+                {p.requestedAt && p.code === "access_pending"
+                  ? ` · requested ${fmtTime(p.requestedAt)}`
+                  : ""}
+              </p>
+            )}
+            <button
+              type="button"
+              className={chip}
+              disabled={p.signingOut}
+              onClick={p.onSignOut}
+            >
+              {p.signingOut ? "Signing out…" : "Sign out"}
+            </button>
+          </div>
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
 export function TmShell({
   office,
   search,
@@ -204,7 +262,30 @@ export function TmShell({
       void navigate({ to: "/sign-in", replace: true });
   }, [data, navigate]);
 
+  // A refused data request may mean access was just disabled: re-read state.
+  useEffect(() => {
+    if (sync.error) void qc.invalidateQueries({ queryKey: ["app-state"] });
+  }, [sync.error, qc]);
+
   const preset = search.preset ?? "all";
+
+  if (data && !data.viewer.ok && data.viewer.code)
+    return (
+      <AccessStateScreen
+        code={data.viewer.code}
+        message={data.viewer.error}
+        email={data.viewer.email ?? null}
+        requestedAt={data.viewer.requestedAt ?? null}
+        onSignOut={() =>
+          signOut.mutate(undefined, {
+            onSettled: () => {
+              window.location.href = "/sign-in";
+            },
+          })
+        }
+        signingOut={signOut.isPending}
+      />
+    );
 
   return (
     <div data-flush className="tm h-full overflow-auto">

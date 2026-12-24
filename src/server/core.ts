@@ -67,8 +67,19 @@ export type Viewer =
       name: string | null;
       openAccess: boolean;
       canEditApp: boolean;
+      /** Verified AIS principal id (null only in development open access). */
+      principalId: string | null;
+      isAccountAdmin: boolean;
     }
-  | { ok: false; status: 401 | 403 | 503; error: string };
+  | {
+      ok: false;
+      status: 401 | 403 | 503;
+      error: string;
+      /** Application-access state when the platform session itself is valid. */
+      code?: "access_pending" | "access_declined" | "access_disabled";
+      email?: string | null;
+      requestedAt?: string | null;
+    };
 
 /** Resolve the caller from the platform session + ALLOWED_EMAIL_DOMAINS. */
 export const resolveViewer = createServerOnlyFn(
@@ -101,6 +112,8 @@ export const resolveViewer = createServerOnlyFn(
         name: "Open access (development)",
         openAccess: true,
         canEditApp: false,
+        principalId: null,
+        isAccountAdmin: false,
       };
     }
     if (!access.allowed || !access.user)
@@ -116,13 +129,91 @@ export const resolveViewer = createServerOnlyFn(
         error: "Your email domain is not permitted.",
       };
     }
+    // Update 4: application approval. Read on every request (no cache) so
+    // disabling refuses the next request even with a live AIS session.
+    const gate = await applicationAccess(
+      { id: access.user.id, email: access.user.email, name: access.user.name },
+      headers,
+    );
+    if (!gate.ok) return gate.viewer;
     return {
       ok: true,
       email: access.user.email,
       name: access.user.name,
       openAccess: false,
       canEditApp: access.user.canEditApp,
+      principalId: access.user.id,
+      isAccountAdmin: gate.isAccountAdmin,
     };
+  },
+);
+
+/** Find/create the caller's access record and refuse anything but active. */
+export const applicationAccess = createServerOnlyFn(
+  async (
+    p: { id: string; email: string; name: string | null },
+    headers: Headers,
+  ): Promise<
+    | { ok: true; isAccountAdmin: boolean }
+    | { ok: false; viewer: Extract<Viewer, { ok: false }> }
+  > => {
+    const { ACCESS_MESSAGES, isAccountAdmin } = await import(
+      "@/lib/accessSettings"
+    );
+    let rec: Awaited<
+      ReturnType<typeof import("@/server/access/accounts").ensureAccess>
+    >;
+    let admin = false;
+    try {
+      const { getAccessDeps } = await import("@/server/access/runtime");
+      const { ensureAccess } = await import("@/server/access/accounts");
+      const d = await getAccessDeps();
+      rec = await ensureAccess(d, p, await requestClientIp(headers));
+      admin = isAccountAdmin(d.settings, rec.email);
+    } catch (e) {
+      console.error("[access] check failed:", (e as Error).name);
+      return {
+        ok: false,
+        viewer: {
+          ok: false,
+          status: 503,
+          error: "Access could not be verified right now.",
+        },
+      };
+    }
+    if (rec.status === "active") return { ok: true, isAccountAdmin: admin };
+    if (rec.status === "disabled")
+      await audit("access_denied_disabled", { email: rec.email, headers });
+    return {
+      ok: false,
+      viewer: {
+        ok: false,
+        status: 403,
+        error: ACCESS_MESSAGES[rec.status],
+        code: `access_${rec.status}`,
+        email: rec.email,
+        requestedAt: rec.requestedAt,
+      },
+    };
+  },
+);
+
+/** Live recheck used during long-running work (chat, tool dispatch). */
+export const stillActive = createServerOnlyFn(
+  async (principalId: string | null): Promise<boolean> => {
+    if (principalId === null) {
+      const { report } = getConfig();
+      return report.openAccess && !report.production;
+    }
+    try {
+      const { getAccessDeps } = await import("@/server/access/runtime");
+      const { accessStatusOf } = await import("@/server/access/accounts");
+      return (
+        (await accessStatusOf(await getAccessDeps(), principalId)) === "active"
+      );
+    } catch {
+      return false;
+    }
   },
 );
 

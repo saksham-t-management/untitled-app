@@ -9,6 +9,7 @@ import {
   validateRangeSearch,
 } from "@/components/tm/shell";
 import { AccessLogPanel } from "@/components/tm/accessLog";
+import { AccountsPanel } from "@/components/tm/accounts";
 import { MicrosoftPanel } from "@/components/tm/microsoft";
 import { api, DataChecksPanel } from "@/components/tm/stage4";
 import {
@@ -77,6 +78,7 @@ function SettingsPage() {
           </ul>
         </Panel>
       )}
+      {app?.viewer.ok && app.viewer.isAccountAdmin && <AccountsPanel />}
       <MicrosoftPanel />
       {ms?.capability.isEmailAdmin && <AccessLogPanel />}
       <PlaybooksPanel offices={officeList} />

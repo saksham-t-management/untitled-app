@@ -515,6 +515,20 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
         "comma-separated platform emails/identifiers",
       ],
       [
+        "ACCOUNT_ADMINS",
+        "Account administrators: approve, decline, disable and re-enable application access (Settings → Accounts). Falls back to EMAIL_ADMINS when empty",
+        false,
+        "(empty = EMAIL_ADMINS)",
+        "comma-separated full platform email addresses",
+      ],
+      [
+        "ACCESS_BOOTSTRAP_MEMBERS",
+        "Reviewed list of existing members already approved before Update 4; activated once at their next sign-in if they have no access record. Remove after rollout",
+        false,
+        "(empty = none)",
+        "comma-separated full email addresses; domains/wildcards refused",
+      ],
+      [
         "DIRECTORY_REFRESH_HOURS",
         "OBSOLETE: organization directory refresh was removed; ignored and schedules nothing",
         false,
