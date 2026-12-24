@@ -64,6 +64,13 @@
       "when": 1798047177799,
       "tag": "0008_jazzy_the_enforcers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798109038313,
+      "tag": "0009_supreme_the_twelve",
+      "breakpoints": true
     }
   ]
 }

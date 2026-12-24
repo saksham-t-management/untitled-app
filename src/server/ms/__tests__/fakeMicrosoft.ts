@@ -9,6 +9,10 @@ import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 export const LOGIN = "https://login.test";
 export const GRAPH = "https://graph.test/v1.0";
 export const CLIENT_ID = "11111111-2222-3333-4444-555555555555";
+/** Synthetic 32-byte storage keys (base64) and customer tenant for tests. */
+export const TEST_KEY = Buffer.alloc(32, 7).toString("base64");
+export const TEST_KEY_2 = Buffer.alloc(32, 9).toString("base64");
+export const CUSTOMER_TENANT = "aaaaaaaa-0000-4000-8000-000000000001";
 
 export type Account = {
   tid: string;
@@ -56,6 +60,8 @@ export async function fakeMicrosoft() {
     | null = null;
   let pageSize = 3;
   let badSignature = false;
+  /** Valid client secrets (Entra allows overlapping secrets during rotation). */
+  const clientSecrets = new Set(["test-secret"]);
 
   const idToken = async (a: Account, nonce: string, audience = CLIENT_ID) =>
     new SignJWT({
@@ -97,7 +103,7 @@ export async function fakeMicrosoft() {
       const f = new URLSearchParams(String(init.body));
       if (
         f.get("client_id") !== CLIENT_ID ||
-        f.get("client_secret") !== "test-secret"
+        !clientSecrets.has(f.get("client_secret") ?? "")
       )
         return json(401, { error: "invalid_client" });
       if (nextTokenError) {
@@ -294,6 +300,11 @@ export async function fakeMicrosoft() {
       badSignature = v;
     },
     refreshTokens: () => [...refresh.keys()],
+    /** Simulate replacing the app registration's client secret. */
+    rotateClientSecret(next: string, keepOld = false) {
+      if (!keepOld) clientSecrets.clear();
+      clientSecrets.add(next);
+    },
     /** Append entries to an account's Inbox (Graph message JSON). */
     deliver(oid: string, ...msgs: Record<string, unknown>[]) {
       inbox.set(oid, [...(inbox.get(oid) ?? []), ...msgs]);

@@ -33,6 +33,7 @@ import {
   type Account,
   CLIENT_ID,
   fakeMicrosoft,
+  TEST_KEY,
   GRAPH,
   LOGIN,
 } from "@/server/ms/__tests__/fakeMicrosoft";
@@ -139,6 +140,7 @@ describe.skipIf(!hasDb)("Update 1: organization feature retired", () => {
         EMAIL_ADMINS: ADMIN.id ?? "",
         MS_LOGIN_URL: LOGIN,
         MS_GRAPH_URL: GRAPH,
+        MS_TOKEN_ENCRYPTION_KEY: TEST_KEY,
       }).settings,
       fetch: (u, i) => {
         upstream.push(u);

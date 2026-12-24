@@ -57,7 +57,7 @@ const authorityFor = (s: MsSettings) => s.tenantId ?? s.linkAuthority;
 
 export function personalAuthorizeUrl(
   s: MsSettings,
-  p: { state: string; nonce: string; verifier: string; adminConsent?: boolean },
+  p: { state: string; nonce: string; verifier: string },
 ): string {
   const u = new URL(`${s.loginUrl}/${authorityFor(s)}/oauth2/v2.0/authorize`);
   u.search = new URLSearchParams({
@@ -70,7 +70,39 @@ export function personalAuthorizeUrl(
     nonce: p.nonce,
     code_challenge: pkceChallenge(p.verifier),
     code_challenge_method: "S256",
-    prompt: p.adminConsent ? "admin_consent" : "select_account",
+    prompt: "select_account",
+  }).toString();
+  return u.toString();
+}
+
+/** Named delegated scopes requested on the customer admin-approval link (no application-permission scope). */
+export const APPROVAL_SCOPE = [
+  "openid",
+  "profile",
+  "email",
+  "offline_access",
+  "https://graph.microsoft.com/User.Read",
+  "https://graph.microsoft.com/Mail.Read",
+].join(" ");
+
+/**
+ * Customer admin approval of the named delegated permissions, pinned to
+ * MS_CUSTOMER_TENANT_ID. No generic organizations/common fallback.
+ */
+export function customerAdminConsentUrl(s: MsSettings, state: string): string {
+  if (!s.customerTenantId)
+    throw new MsError(
+      "not_configured",
+      s.approvalLinkReason ?? "Mailbox approval links are disabled.",
+    );
+  const u = new URL(
+    `${s.loginUrl}/${encodeURIComponent(s.customerTenantId)}/v2.0/adminconsent`,
+  );
+  u.search = new URLSearchParams({
+    client_id: s.clientId,
+    scope: APPROVAL_SCOPE,
+    redirect_uri: s.redirectUri,
+    state,
   }).toString();
   return u.toString();
 }

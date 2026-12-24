@@ -6,10 +6,11 @@
  * mailboxes, directory) was removed in Update 1; see retire.ts.
  */
 import { sql } from "drizzle-orm";
-import { isEmailAdmin } from "@/lib/msSettings";
+import { isEmailAdmin, normalizeTenantId } from "@/lib/msSettings";
 import {
   decryptToken,
   encryptToken,
+  keyRingOf,
   randomToken,
   sha256,
 } from "@/server/ms/crypto";
@@ -18,6 +19,7 @@ import {
   MsError,
   type MsDeps,
   nowOf,
+  customerAdminConsentUrl,
   personalAuthorizeUrl,
   redeemCode,
   refreshDelegated,
@@ -74,10 +76,17 @@ export async function createInvitation(
   if (purpose !== "delegated_approval") throw featureRemoved();
   requireConfigured(d);
   requireSignedIn(who);
+  requireApprovalLinks(d);
   const token = randomToken();
+  const now = iso(nowOf(d));
   const expires = new Date(nowOf(d).getTime() + INVITE_DAYS * 86400000);
-  await d.db.execute(sql`INSERT INTO ms_invitations (token_hash, purpose, created_by, created_at, expires_at)
-    VALUES (${sha256(token)}, ${purpose}, ${who.id}, ${iso(nowOf(d))}, ${iso(expires)})`);
+  // One transaction: the previous unused link is revoked as the new one is stored.
+  await d.db.batch([
+    d.db.execute(sql`UPDATE ms_invitations SET revoked_at = ${now}
+      WHERE purpose = 'delegated_approval' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${now}`),
+    d.db.execute(sql`INSERT INTO ms_invitations (token_hash, purpose, created_by, created_at, expires_at)
+      VALUES (${sha256(token)}, ${purpose}, ${who.id}, ${now}, ${iso(expires)})`),
+  ] as never);
   await logActivity(d, `invitation_created:${purpose}`, { actor: who.id });
   return {
     url: `${d.settings.publicUrl}/microsoft/connect/${token}`,
@@ -91,11 +100,30 @@ type InviteRow = {
   created_by: string;
   expires_at: string;
   used_at: string | null;
+  revoked_at: string | null;
+};
+
+/** Approval links need MS_CUSTOMER_TENANT_ID; never a generic organizations/common destination. */
+const requireApprovalLinks = (d: MsDeps) => {
+  if (!d.settings.customerTenantId)
+    throw new MsError(
+      "not_configured",
+      d.settings.approvalLinkReason ?? "Mailbox approval links are disabled.",
+    );
 };
 
 export type InviteState =
   | { ok: true; invite: InviteRow }
-  | { ok: false; reason: "unknown" | "expired" | "used" | "removed" };
+  | {
+      ok: false;
+      reason:
+        | "unknown"
+        | "expired"
+        | "used"
+        | "removed"
+        | "replaced"
+        | "disabled";
+    };
 
 export async function readInvitation(
   d: MsDeps,
@@ -105,13 +133,15 @@ export async function readInvitation(
     return { ok: false, reason: "unknown" };
   const r = rowsOf<InviteRow>(
     await d.db.execute(
-      sql`SELECT id, purpose, created_by, expires_at, used_at FROM ms_invitations WHERE token_hash = ${sha256(token)}`,
+      sql`SELECT id, purpose, created_by, expires_at, used_at, revoked_at FROM ms_invitations WHERE token_hash = ${sha256(token)}`,
     ),
   )[0];
   if (!r) return { ok: false, reason: "unknown" };
   if (r.purpose !== "delegated_approval")
     return { ok: false, reason: "removed" };
   if (r.used_at) return { ok: false, reason: "used" };
+  if (r.revoked_at) return { ok: false, reason: "replaced" };
+  if (!d.settings.customerTenantId) return { ok: false, reason: "disabled" };
   if (Date.parse(r.expires_at) <= nowOf(d).getTime())
     return { ok: false, reason: "expired" };
   return { ok: true, invite: r };
@@ -144,7 +174,7 @@ async function createFlow(
   const r = rowsOf<{ id: number }>(
     await d.db.execute(sql`INSERT INTO ms_oauth_flows (state_hash, browser_hash, kind, initiator, invitation_id, code_verifier, nonce, created_at, expires_at)
       VALUES (${sha256(state)}, ${sha256(browser)}, ${kind}, ${p.initiator ?? null}, ${p.invitationId ?? null},
-        ${kind === "org_consent" ? null : encryptToken(verifier, d.settings.clientSecret)}, ${kind === "org_consent" ? null : nonce},
+        ${kind === "personal" ? encryptToken(verifier, keyRingOf(d.settings), "verifier") : null}, ${kind === "personal" ? nonce : null},
         ${iso(now)}, ${iso(expires)}) RETURNING id`),
   )[0];
   return { id: Number(r.id), state, browser, nonce, verifier };
@@ -189,12 +219,7 @@ export async function startFromInvitation(
     detail: `link created by ${inv.invite.created_by}`,
   });
   return {
-    url: personalAuthorizeUrl(d.settings, {
-      state: f.state,
-      nonce: f.nonce,
-      verifier: f.verifier,
-      adminConsent: true,
-    }),
+    url: customerAdminConsentUrl(d.settings, f.state),
     cookie: cookieFor(f.id, f.browser),
   };
 }
@@ -366,16 +391,21 @@ export async function completeCallback(
   if (flow.invitation_id !== null) {
     const inv = rowsOf<InviteRow>(
       await d.db.execute(
-        sql`SELECT id, purpose, created_by, expires_at, used_at FROM ms_invitations WHERE id = ${flow.invitation_id}`,
+        sql`SELECT id, purpose, created_by, expires_at, used_at, revoked_at FROM ms_invitations WHERE id = ${flow.invitation_id}`,
       ),
     )[0];
-    if (!inv || inv.used_at || Date.parse(inv.expires_at) <= nowOf(d).getTime())
+    if (
+      !inv ||
+      inv.used_at ||
+      inv.revoked_at ||
+      Date.parse(inv.expires_at) <= nowOf(d).getTime()
+    )
       return finish(
         out(
           false,
           "invitation_invalid",
           "Approval link no longer valid",
-          "This approval link has expired or was already used. Ask for a new link.",
+          "This approval link has expired, was replaced by a newer link, or was already used. Ask for a new link.",
         ),
       );
     inviteId = inv.id;
@@ -393,9 +423,7 @@ export async function completeCallback(
         );
       return finish(await finishPersonal(d, flow, q.get("code")));
     }
-    return finish(
-      await finishDelegatedApproval(d, flow, q.get("code"), inviteId),
-    );
+    return finish(await finishDelegatedApproval(d, q, inviteId));
   } catch (e) {
     const m = e instanceof MsError ? e : null;
     if (m?.code === "wrong_tenant")
@@ -425,7 +453,7 @@ export async function completeCallback(
 
 const verifierOf = (d: MsDeps, f: FlowRow) =>
   f.code_verifier
-    ? decryptToken(f.code_verifier, d.settings.clientSecret)
+    ? decryptToken(f.code_verifier, keyRingOf(d.settings), "verifier")
     : null;
 
 async function finishPersonal(
@@ -459,7 +487,7 @@ async function finishPersonal(
       "The mailbox did not match the signed-in Microsoft account.",
     );
   const address = me.mail || me.userPrincipalName || acct.username;
-  const ct = encryptToken(t.refresh_token, d.settings.clientSecret);
+  const ct = encryptToken(t.refresh_token, keyRingOf(d.settings));
   const now = iso(nowOf(d));
   // Mailbox upsert + token store in one statement (durable identity per owner + account).
   const r = rowsOf<{ mailbox_id: number }>(
@@ -488,45 +516,79 @@ async function finishPersonal(
   );
 }
 
+/**
+ * Customer admin-consent return. Informational only: it records that the
+ * customer's administrator approved the named delegated permissions. It never
+ * connects a mailbox, requests a token or grants any access; each person
+ * still connects their own mailbox through the personal flow.
+ */
 async function finishDelegatedApproval(
   d: MsDeps,
-  flow: FlowRow,
-  code: string | null,
+  q: URLSearchParams,
   inviteId: number | null,
 ): Promise<CallbackOutcome> {
-  const verifier = verifierOf(d, flow);
-  if (!code || !verifier || !flow.nonce)
-    throw new MsError(
-      "bad_request",
-      "Microsoft returned no authorization code.",
+  const expected = d.settings.customerTenantId;
+  if (!expected)
+    return out(
+      false,
+      "not_configured",
+      "Approval links are disabled",
+      d.settings.approvalLinkReason ?? "Mailbox approval links are disabled.",
     );
-  const t = await redeemCode(d, code, verifier);
-  const acct = await verifyIdToken(d, t.id_token, flow.nonce);
-  // Approval only: no mailbox is connected and no token is kept.
-  const now = iso(nowOf(d));
-  if (inviteId !== null) {
-    const used = rowsOf<{ id: number }>(
-      await d.db.execute(
-        sql`UPDATE ms_invitations SET used_at = ${now}, used_tenant = ${acct.tenantId} WHERE id = ${inviteId} AND used_at IS NULL RETURNING id`,
-      ),
+  if (!/^true$/i.test(q.get("admin_consent") ?? ""))
+    return out(
+      false,
+      "denied",
+      "Approval not granted",
+      "Microsoft did not report an approval. Nothing was changed.",
     );
-    if (!used.length)
-      return out(
-        false,
-        "invitation_invalid",
-        "Approval link already used",
-        "This approval link was already used.",
-      );
+  const raw = q.get("tenant");
+  const tenant = normalizeTenantId(raw);
+  if (tenant !== expected) {
+    // Sanitized: only the category, and the tenant ID when it is a well-formed GUID.
+    const why = !raw
+      ? "missing tenant"
+      : !tenant
+        ? "malformed tenant"
+        : `different tenant ${tenant}`;
+    await logActivity(d, "approval_tenant_mismatch", { detail: why });
+    return out(
+      false,
+      "wrong_tenant",
+      "Wrong organization",
+      "This approval came from a different Microsoft organization than the one T Management is set up for. Nothing was recorded.",
+    );
   }
-  await logActivity(d, "delegated_approved", {
-    actor: acct.username ?? "IT administrator",
-    detail: acct.tenantId,
-  });
+  if (inviteId === null)
+    return out(
+      false,
+      "invitation_invalid",
+      "Approval link no longer valid",
+      "This approval was not started from a valid approval link.",
+    );
+  // Consume the invitation and record the approval in one statement.
+  const now = iso(nowOf(d));
+  const used = rowsOf<{ id: number }>(
+    await d.db.execute(sql`WITH u AS (
+        UPDATE ms_invitations SET used_at = ${now}, used_tenant = ${tenant}
+        WHERE id = ${inviteId} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${now}
+        RETURNING id, created_by)
+      INSERT INTO ms_activity (created_at, actor, event, detail)
+      SELECT ${now}, 'IT administrator', 'delegated_approved', ${`tenant ${tenant}; link created by `} || created_by FROM u
+      RETURNING id`),
+  );
+  if (!used.length)
+    return out(
+      false,
+      "invitation_invalid",
+      "Approval link already used",
+      "This approval link was already used or replaced.",
+    );
   return out(
     true,
     "delegated_approved",
     "Approval recorded",
-    "Thank you. People in your organization can now connect their own mailboxes from T Management. No mailbox was connected by this approval.",
+    "Thank you. People in your organization can now connect their own mailboxes from T Management. This approval connected no mailbox and gave T Management no access by itself.",
   );
 }
 
@@ -549,12 +611,12 @@ export async function delegatedAccessToken(
     )[0];
     if (!row || row.status !== "active")
       throw new MsError("invalid_grant", "This mailbox must be reconnected.");
-    const refresh = decryptToken(row.ciphertext, d.settings.clientSecret);
+    const refresh = decryptToken(row.ciphertext, keyRingOf(d.settings));
     if (!refresh) {
       await markReconnect(
         d,
         mailboxId,
-        "Stored authorization can no longer be read (client secret changed).",
+        "Stored authorization can no longer be read: the token encryption key that protected it is not available.",
       );
       throw new MsError("invalid_grant", "This mailbox must be reconnected.");
     }
@@ -573,7 +635,7 @@ export async function delegatedAccessToken(
       throw new MsError("invalid_token", "Microsoft returned no access token.");
     if (!t.refresh_token || t.refresh_token === refresh) return t.access_token;
     const saved = rowsOf<{ version: number }>(
-      await d.db.execute(sql`UPDATE ms_tokens SET ciphertext = ${encryptToken(t.refresh_token, d.settings.clientSecret)},
+      await d.db.execute(sql`UPDATE ms_tokens SET ciphertext = ${encryptToken(t.refresh_token, keyRingOf(d.settings))},
         version = version + 1, updated_at = ${iso(nowOf(d))}
         WHERE mailbox_id = ${mailboxId} AND version = ${row.version} RETURNING version`),
     );
@@ -586,7 +648,7 @@ export async function delegatedAccessToken(
   );
 }
 
-async function markReconnect(d: MsDeps, mailboxId: number, why: string) {
+export async function markReconnect(d: MsDeps, mailboxId: number, why: string) {
   await d.db.execute(sql`UPDATE ms_mailboxes SET status = 'reconnect_required', last_error = ${why.slice(0, 300)}, updated_at = ${iso(nowOf(d))}
     WHERE id = ${mailboxId} AND status = 'active'`);
   await logActivity(d, "reconnect_required", { mailboxId, detail: why });
@@ -821,6 +883,17 @@ export async function msStatus(d: MsDeps, who: Who) {
           sql`SELECT id, created_at AS at, actor, event, mailbox_id, detail FROM ms_activity WHERE actor = ${who.id ?? ""} ORDER BY created_at DESC, id DESC LIMIT 25`,
         ),
   );
+  const ring = keyRingOf(s);
+  const pending =
+    admin && ring.current
+      ? Number(
+          rowsOf<{ n: number | string }>(
+            await d.db.execute(
+              sql`SELECT COUNT(*) AS n FROM ms_tokens WHERE ciphertext NOT LIKE ${`v2.${ring.current.id}.%`}`,
+            ),
+          )[0]?.n ?? 0,
+        )
+      : 0;
   const strip = (m: MailboxRow) => ({
     id: m.id,
     kind: m.kind,
@@ -845,11 +918,21 @@ export async function msStatus(d: MsDeps, who: Who) {
       testEndpoints: s.overridden,
       emailAdminsConfigured: s.emailAdmins.length > 0,
       deprecated: s.deprecated,
+      // Redacted: presence and counts only, never values.
+      customerTenantSet: !!s.customerTenantId,
+      approvalLinkReason: s.approvalLinkReason,
+      tokenKeySet: !!s.tokenKey,
+      previousTokenKeys: s.tokenKeysPrevious.length,
+      legacyClientSecrets: Math.max(
+        0,
+        s.legacyClientSecrets.length - (s.clientSecret ? 1 : 0),
+      ),
+      tokensPendingUpgrade: admin ? pending : null,
     },
     capability: {
       signedIn: !!who.id,
       canConnectPersonal: s.configured && !!who.id,
-      canCreateDelegatedLink: s.configured && !!who.id,
+      canCreateDelegatedLink: s.configured && !!who.id && !!s.customerTenantId,
       isEmailAdmin: admin,
     },
     me: mine.map(strip),

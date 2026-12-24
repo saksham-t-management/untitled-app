@@ -13,6 +13,7 @@ import { createTaskQueue, type TaskKind } from "@/server/reports/tasks";
 import { MsError, type MsDeps, nowOf } from "@/server/ms/identity";
 import { normalizeGraphMessage } from "@/server/ms/normalize";
 import { ensureRetired } from "@/server/ms/retire";
+import { upgradeTokenEncryption } from "@/server/ms/tokenUpgrade";
 import { isEmailAdmin } from "@/lib/msSettings";
 import {
   delegatedAccessToken,
@@ -523,6 +524,8 @@ export async function mailTick(
 ) {
   await ensureRetired(d);
   if (!d.settings.configured) return { skipped: "not configured" };
+  // Resumable: re-encrypt any authorization not yet under the current storage key.
+  const keys = await upgradeTokenEncryption(d);
   const q = createTaskQueue(d.db, MAIL_KINDS);
   const lease = opts.leaseSec ?? 300;
   await q.recover();
@@ -560,5 +563,5 @@ export async function mailTick(
       results.push({ kind: t.kind, office: t.office, result: { error: true } });
     }
   }
-  return { queued, results };
+  return { queued, results, keys };
 }

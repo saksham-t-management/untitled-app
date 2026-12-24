@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseMsSettings } from "@/lib/msSettings";
-import { decryptToken, encryptToken } from "@/server/ms/crypto";
+import { decryptToken, encryptToken, keyRingOf } from "@/server/ms/crypto";
 import { clearKeyCache, type MsDeps } from "@/server/ms/identity";
 import {
   checkMailbox,
@@ -14,9 +14,7 @@ import {
   getMessage,
   listMessages,
   msStatus,
-  readInvitation,
   searchMessages,
-  startFromInvitation,
   startPersonal,
   type Who,
 } from "@/server/ms/service";
@@ -25,6 +23,8 @@ import {
   type Account,
   CLIENT_ID,
   fakeMicrosoft,
+  TEST_KEY,
+  TEST_KEY_2,
   GRAPH,
   LOGIN,
 } from "@/server/ms/__tests__/fakeMicrosoft";
@@ -36,12 +36,6 @@ const alice: Account = {
   oid: "a11ce000-0000-4000-8000-00000000000a",
   name: "Alice Ng",
   upn: "alice@contoso.test",
-};
-const bob: Account = {
-  tid: T1,
-  oid: "b0b00000-0000-4000-8000-00000000000b",
-  name: "Bob Ray",
-  upn: "bob@contoso.test",
 };
 const outsider: Account = {
   tid: T2,
@@ -60,6 +54,7 @@ const env = (extra: Record<string, string> = {}) => ({
   EMAIL_ADMINS: "Admin@practice.test, ops@practice.test",
   MS_LOGIN_URL: LOGIN,
   MS_GRAPH_URL: GRAPH,
+  MS_TOKEN_ENCRYPTION_KEY: TEST_KEY,
   ...extra,
 });
 
@@ -68,7 +63,7 @@ describe("Microsoft 365 settings", () => {
     const none = parseMsSettings({});
     expect(none.settings.configured).toBe(false);
     expect(none.settings.reason).toMatch(
-      /Not configured: set PUBLIC_URL, MS_CLIENT_ID, MS_CLIENT_SECRET/,
+      /Not configured: set PUBLIC_URL, MS_CLIENT_ID, MS_CLIENT_SECRET, MS_TOKEN_ENCRYPTION_KEY/,
     );
     expect(none.errors).toEqual([]);
     const s = parseMsSettings(env()).settings;
@@ -101,11 +96,30 @@ describe("Microsoft 365 settings", () => {
     );
   });
 
-  it("encrypts refresh tokens; a rotated client secret makes them unreadable", () => {
-    const ct = encryptToken("rt-secret-value", "s1");
+  it("encrypts refresh tokens with the storage key; the client secret plays no part", () => {
+    const ring = (secret: string) =>
+      keyRingOf({
+        tokenKey: TEST_KEY,
+        tokenKeysPrevious: [],
+        legacyClientSecrets: [secret],
+      });
+    const ct = encryptToken("rt-secret-value", ring("s1"));
     expect(ct).not.toContain("rt-secret-value");
-    expect(decryptToken(ct, "s1")).toBe("rt-secret-value");
-    expect(decryptToken(ct, "s2")).toBeNull();
+    expect(ct).toMatch(/^v2\.[0-9a-f]{12}\./);
+    expect(decryptToken(ct, ring("s1"))).toBe("rt-secret-value");
+    expect(decryptToken(ct, ring("s2"))).toBe("rt-secret-value");
+    // Bound to its purpose; another key cannot open it.
+    expect(decryptToken(ct, ring("s1"), "verifier")).toBeNull();
+    expect(
+      decryptToken(
+        ct,
+        keyRingOf({
+          tokenKey: TEST_KEY_2,
+          tokenKeysPrevious: [],
+          legacyClientSecrets: [],
+        }),
+      ),
+    ).toBeNull();
   });
 });
 
@@ -380,67 +394,16 @@ describe.skipIf(!hasDb)(
       expect(await countMessages(d, C)).toBe(0);
     });
 
-    it("approval links: seven-day, one-use; delegated link connects nothing; organization links are removed", async () => {
-      // Delegated approval: any signed-in user can create it.
-      const del = await createInvitation(d, C, "delegated_approval");
-      const token = del.url.split("/microsoft/connect/")[1];
-      expect(del.url).toMatch(/^https:\/\/tm\.test\/microsoft\/connect\//);
-      expect(await readInvitation(d, token)).toMatchObject({ ok: true });
-      const started = await startFromInvitation(d, token);
-      if (!("url" in started)) throw new Error("not started");
-      const u = new URL(started.url);
-      expect(u.pathname).toBe("/organizations/oauth2/v2.0/authorize");
-      expect(u.searchParams.get("prompt")).toBe("admin_consent");
-      expect(u.searchParams.get("scope")).toBe(
-        "openid profile email offline_access User.Read Mail.Read",
-      );
-      expect(u.searchParams.get("scope")).not.toContain(".default");
-      const before = await tdb.raw(
-        `SELECT COUNT(*)::int AS n FROM ms_mailboxes`,
-      );
-      const tokensBefore = await tdb.raw(
-        `SELECT COUNT(*)::int AS n FROM ms_tokens`,
-      );
-      const itAdmin: Account = { ...bob, name: "IT Admin" };
-      const o = await completeCallback(
-        d,
-        ms.approve(started.url, itAdmin),
-        cookieOf(started),
-        { id: null },
-      );
-      expect(o).toMatchObject({ ok: true, code: "delegated_approved" });
-      expect(
-        await tdb.raw(`SELECT COUNT(*)::int AS n FROM ms_mailboxes`),
-      ).toEqual(before);
-      expect(await tdb.raw(`SELECT COUNT(*)::int AS n FROM ms_tokens`)).toEqual(
-        tokensBefore,
-      );
-      expect(await readInvitation(d, token)).toEqual({
-        ok: false,
-        reason: "used",
-      });
-      expect(await startFromInvitation(d, token)).toEqual({
-        ok: false,
-        reason: "used",
-      });
-
-      // Organization links no longer exist.
+    it("approval links are disabled without MS_CUSTOMER_TENANT_ID (full coverage in update2.test.ts)", async () => {
+      await expect(
+        createInvitation(d, C, "delegated_approval"),
+      ).rejects.toThrow(/MS_CUSTOMER_TENANT_ID/);
       await expect(createInvitation(d, B, "org_consent")).rejects.toMatchObject(
         { code: "removed" },
       );
-
-      // Expiry after seven days.
-      const old = await createInvitation(d, C, "delegated_approval");
-      clock.t = new Date(clock.t.getTime() + 7 * 86400000 + 1000);
-      expect(await readInvitation(d, old.url.split("/connect/")[1])).toEqual({
-        ok: false,
-        reason: "expired",
-      });
-      expect(await readInvitation(d, "x".repeat(43))).toEqual({
-        ok: false,
-        reason: "unknown",
-      });
-      clock.t = new Date("2026-12-23T16:00:00Z");
+      expect((await msStatus(d, C)).capability.canCreateDelegatedLink).toBe(
+        false,
+      );
     });
 
     it("MS_TENANT_ID (deprecated) only restricts personal sign-in to one tenant", async () => {

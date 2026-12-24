@@ -35,9 +35,10 @@ export const INVITE_TEXT = {
   delegated_approval: {
     title: "Approve personal mailbox connections",
     what: [
-      "You are being asked, as a Microsoft 365 administrator, to approve the following <b>delegated permissions</b> so people in your organization can connect <b>their own</b> mailbox to T Management:",
-      "<ul><li>openid, profile, email, offline_access — sign-in and staying connected</li><li><b>User.Read</b> — read the signed-in person's own profile</li><li><b>Mail.Read</b> — read the signed-in person's own mail</li></ul>",
-      "This approval does not connect any mailbox and grants no application (organization-wide) access. Each person still connects their own mailbox separately.",
+      "You are being asked, as a Microsoft 365 administrator for your organization, to approve these <b>delegated permissions</b> so people in your organization can connect <b>their own</b> mailbox to T Management:",
+      "<ul><li><b>openid, profile, email</b> — sign the person in</li><li><b>offline_access</b> — keep their own connection working</li><li><b>https://graph.microsoft.com/User.Read</b> — read the signed-in person's own profile</li><li><b>https://graph.microsoft.com/Mail.Read</b> — read the signed-in person's own mail (read-only)</li></ul>",
+      "<b>This approval connects no mailbox</b> and gives T Management no organization-wide or application access. It does not let T Management send mail or change anything. Each person still signs in and connects their own mailbox separately, and only they can see it.",
+      "You do not need a T Management account to approve.",
     ],
   },
 } as const;

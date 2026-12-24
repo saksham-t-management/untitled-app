@@ -89,6 +89,7 @@ describe("Stage 5E integration", () => {
     );
     expect(MS_DELEGATED_SCOPES.join(" ")).not.toMatch(/Send|ReadWrite|\.Write/);
     // Update 1: no application permissions, /.default or client credentials remain.
+    // Update 2: the only admin-consent destination is the customer-tenant URL with named delegated scopes.
     for (const f of [
       "src/server/ms/identity.ts",
       "src/server/ms/mail.ts",
@@ -96,7 +97,7 @@ describe("Stage 5E integration", () => {
     ]) {
       const t = read(f);
       expect(t, f).not.toMatch(
-        /client_credentials|\/\.default|adminconsent|appToken/,
+        /client_credentials|\/\.default|appToken|organizations\/v2\.0\/adminconsent|common\/v2\.0\/adminconsent/,
       );
     }
     const od = read("src/server/od/readonly.ts");

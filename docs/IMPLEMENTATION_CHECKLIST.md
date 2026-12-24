@@ -3,7 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (Update 1): 37 test files, **342 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`; database tests need the longer timeout because each statement round-trips to managed Postgres — with the 5 s default, 12 database tests in `ms.test.ts`/`mail.test.ts` already timed out before this update). `tsc --noEmit`: only the 2 known errors in the platform's `ve.vite.config.ts`. `bun run build` was not run (not requested).
+Test run (Update 2): 38 test files, **356 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0009` applied to the development database (adds `ms_invitations.revoked_at`; nothing reset). `bun run build` not run (not requested).
+
+Previous run (Update 1): 37 test files, **342 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`; database tests need the longer timeout because each statement round-trips to managed Postgres — with the 5 s default, 12 database tests in `ms.test.ts`/`mail.test.ts` already timed out before this update). `tsc --noEmit`: only the 2 known errors in the platform's `ve.vite.config.ts`. `bun run build` was not run (not requested).
 
 Previous run (stage 5E, final): 35 test files, **331 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=300000 --hookTimeout=300000`; database tests need the longer timeout here because each statement round-trips to managed Postgres). Production build (`bun run build`) succeeds. `tsc --noEmit`: only 2 errors, both in the platform's visual-editor config `ve.vite.config.ts` (not app code). `bun run check` (Biome): 11 formatting errors, all in platform-scaffolded files (`src/components/rbac/Can.tsx`, `src/hooks/useCan.ts`, `useRbac.ts`, `useRbac.test.tsx`, `useRoles.ts`, `src/server/db/guard-rbac-schema.ts`, `seed-roles.ts`, `seed-roles.test.ts`, `src/server/rbac/check.ts`, `check.test.ts`, `vite.config.ts`). Evidence they are platform-owned: the same 11 errors appear with every app change stashed, and these files are kept identical to `/base` by scaffold-sync tests, so reformatting them would break those tests. Every app-authored file is Biome clean.
 
@@ -15,6 +17,31 @@ Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from 
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
+
+## Update 2 — customer approval links and client-secret-independent token storage
+
+Nothing here is Live- or Browser-tested; Microsoft was simulated with synthetic credentials (`fakeMicrosoft.ts`, which now also models overlapping client secrets during rotation).
+
+| Requirement | Code | Tests (run, passing) | Implemented | Controlled-tested |
+|---|---|---|---|---|
+| `MS_CUSTOMER_TENANT_ID`: tenant GUID, normalized (trimmed, braces removed, lowercase). Absent/invalid → approval links disabled with a plain explanation (Settings, button tooltip, link page); personal connection unaffected; invalid value is a warning, not a startup error | `normalizeTenantId`, `parseMsSettings` | `update2.test.ts` | Yes | Yes |
+| No generic fallback: the only admin-consent URL is `<login>/<MS_CUSTOMER_TENANT_ID>/v2.0/adminconsent` with scope `openid profile email offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Read` — no `/.default`, application permission, send or write scope | `customerAdminConsentUrl`, `APPROVAL_SCOPE` | `update2.test.ts`, `integration5e.test.ts` (no organizations/common admin consent, no client credentials) | Yes | Yes |
+| Any app user can create a link; 7-day expiry; random one-use token stored only as SHA-256; a new link revokes the previous unused one in the same transaction (`revoked_at`, migration 0009) | `createInvitation`, `readInvitation` | `update2.test.ts` | Yes | Yes |
+| Link page lists the named permissions, says approval connects no mailbox and needs no T Management account; "Continue" creates a browser-bound, single-use, 15-minute state (HttpOnly, SameSite=Lax, path-scoped, Secure in production/https) | `handleMsConnectPage`, `INVITE_TEXT`, `startFromInvitation`, `flowCookie` | `update2.test.ts`, `guardsMs.test.ts` | Yes | Yes |
+| Callback: browser binding, expiry, one use; declined/cancelled and missing `admin_consent=True` → "Approval not granted"; returned tenant must equal `MS_CUSTOMER_TENANT_ID` exactly (after normalization) — missing/malformed/different rejected, logged as `approval_tenant_mismatch` with only "missing"/"malformed"/"different tenant <guid>"; success consumes the invitation and records `delegated_approved` in one SQL statement | `completeCallback`, `finishDelegatedApproval` | `update2.test.ts` | Yes | Yes |
+| The approval return is informational only: no token request, no mailbox, no stored authorization, no organization connection, no application access (verified: zero upstream requests and zero rows created) | `finishDelegatedApproval` | `update2.test.ts` | Yes | Yes |
+| Personal connection unchanged: PKCE S256, nonce, signature, issuer, audience, expiry, server-established owner | `startPersonal`, `finishPersonal`, `verifyIdToken` | `update2.test.ts`, `ms.test.ts` | Yes | Yes |
+| Stored authorization encrypted with a dedicated **`MS_TOKEN_ENCRYPTION_KEY`** (32 random bytes; required for Microsoft 365 to be "Configured"; invalid format is a configuration error). No platform key-management facility is exposed to this app, so the key lives in the platform's secret environment variables. AES-256-GCM; ciphertext `v2.<keyId>.<iv>.<ct+tag>`; version, key ID and purpose bound as authenticated data; key ID is an HMAC of the key, not the key | `src/server/ms/crypto.ts` | `ms.test.ts`, `update2.test.ts` | Yes | Yes |
+| Rotating `MS_CLIENT_SECRET` alone does not change the storage key; tokens stay readable and refresh succeeds with the new secret | `keyRingOf` | `update2.test.ts` | Yes | Yes |
+| Controlled upgrade (every mail-lane tick, resumable): rows not under the current key (legacy v1 keyed from a client secret, or v2 under `MS_TOKEN_ENCRYPTION_KEYS_PREVIOUS`) are decrypted with available old material (current `MS_CLIENT_SECRET`, `MS_TOKEN_LEGACY_CLIENT_SECRETS`, previous keys), re-encrypted, verified by decryption, then written by compare-and-swap on the original ciphertext; interruption leaves the original intact and the next run resumes | `src/server/ms/tokenUpgrade.ts`, `mailTick` | `update2.test.ts` (interruption + retry, re-run no-op, storage-key change) | Yes | Yes |
+| Old key material unavailable: the row is kept as-is (never deleted), only that mailbox becomes "Reconnect required" with a plain reason, logged once; the software does not claim to recover it. Supplying the old secret later still allows the upgrade | `upgradeTokenEncryption`, `delegatedAccessToken` | `update2.test.ts` | Yes | Yes |
+| Redaction: Settings shows only set/unset and counts (storage key, previous keys, legacy secrets, sign-ins pending upgrade for administrators); keys, secrets, tokens and plaintext never appear in APIs, logs or the client bundle (settings parsing stays string-only; crypto is server-only) | `msStatus`, `manifest.ts`, `microsoft.tsx` | `update2.test.ts`, `integration5e.test.ts` | Yes | Yes |
+
+Upgrade procedure for an existing deployment: (1) generate `MS_TOKEN_ENCRYPTION_KEY` once (`openssl rand -base64 32`) and store it in the platform's secrets; (2) keep the **current** `MS_CLIENT_SECRET` unchanged until Settings shows 0 sign-ins pending upgrade; (3) only then replace the client secret. If the client secret was already replaced before step 2, put the former value(s) in `MS_TOKEN_LEGACY_CLIENT_SECRETS` until the count reaches 0, then remove them. Without the old value, affected mailboxes show "Reconnect required" and their owners reconnect.
+
+Tests changed: new `src/server/ms/__tests__/update2.test.ts` (14). `ms.test.ts`: the encryption unit test now asserts client-secret independence; the former delegated-link test (authorize-endpoint style) is replaced by "disabled without MS_CUSTOMER_TENANT_ID" (full behaviour moved to `update2.test.ts`). Test settings now include a synthetic storage key.
+
+Not done (by instruction): Update 3; no connection to or import from the client's old software.
 
 ## Update 1 — personal mailboxes only (organization feature removed)
 
@@ -80,7 +107,7 @@ Across all rows: **Browser-tested = pending** (Playwright reports Chromium missi
 3. **Anthropic SDK**: added to `package.json` but not installed here (the lockfile updates on the next install). The assistant reports "unavailable" until installed and keyed. `claude-opus-5-5` availability and the effort parameter are unconfirmed.
 4. **Microsoft authentication library**: none installed (MSAL unavailable); authorization code + PKCE + OIDC implemented directly with `jose` token verification.
 5. **QR62314 on a live server**: the exact script runs through a trusted path, but whether Open Dental's ShortQuery endpoint accepts a multi-statement script, and how it names repeated unnamed columns, is unverified. Provider code counts are stored, not compared (no application equivalent).
-6. **Token key coupling**: rotating MS_CLIENT_SECRET makes every personal mailbox "Reconnect required".
+6. **Token key coupling** (resolved in Update 2): stored sign-ins use `MS_TOKEN_ENCRYPTION_KEY`; losing *that* key (not the client secret) makes mailboxes "Reconnect required".
 7. **Former organization consent** (Update 1): the app no longer uses it, but any application consent granted earlier still exists in the customer's Microsoft Entra tenant until an administrator removes it there.
 8. **Email**: Inbox folder only (other folders are not read), as specified; quoted-history detection is pattern based; attachments are flagged, not read.
 9. **Phone matching**: last 7–10 digits (original behaviour), so different numbers sharing those digits can both match.
@@ -105,7 +132,11 @@ All settings are server-side environment variables; changes take effect after re
 | Setting | Purpose | Default |
 |---|---|---|
 | `MS_CLIENT_ID` | Application (client) ID | — (Not configured) |
-| `MS_CLIENT_SECRET` | Client secret value (also keys refresh-token encryption) | — |
+| `MS_CLIENT_SECRET` | Client secret value (may be rotated freely after Update 2's upgrade completes) | — |
+| `MS_TOKEN_ENCRYPTION_KEY` | **Required.** Stable 32-byte storage key for sign-ins: `openssl rand -base64 32` (or 64 hex chars). Keep it in the platform secrets; losing it means every mailbox must reconnect | — (Not configured) |
+| `MS_TOKEN_ENCRYPTION_KEYS_PREVIOUS` | Former storage keys during a key change (comma-separated); remove when 0 pending | — |
+| `MS_TOKEN_LEGACY_CLIENT_SECRETS` | Former client secrets, only if replaced before the Update 2 upgrade finished | — |
+| `MS_CUSTOMER_TENANT_ID` | Your organization's tenant GUID; enables the IT approval link (named delegated permissions only) | — (links disabled) |
 | `MS_TENANT_ID` | **Deprecated** (Update 1): no longer activates an organization connection or application authorization; if set, only restricts personal sign-in to that tenant | any organization |
 | `MS_LINK_AUTHORITY` | `organizations` or `common` | `organizations` |
 | `EMAIL_ADMINS` | Comma-separated platform account emails that may view personal mailbox connection status, queue checks and disconnect mailboxes — never read other people's mail | none |

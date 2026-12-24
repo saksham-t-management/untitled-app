@@ -58,6 +58,8 @@ export const msInvitations = pgTable(
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
     usedTenant: text("used_tenant"),
+    /** Set when a newer mailbox approval link replaced this unused one (Update 2). */
+    revokedAt: ts("revoked_at"),
   },
   (t) => [
     uniqueIndex("ms_invitations_token_uq").on(t.tokenHash),
@@ -150,7 +152,11 @@ export const msMailboxes = pgTable(
   ],
 );
 
-/** Private refresh-token storage (encrypted). Never selected outside the token module. */
+/**
+ * Private refresh-token storage. Ciphertext is versioned and carries its key
+ * ID (`v2.<keyId>.…`, MS_TOKEN_ENCRYPTION_KEY); legacy `v1.…` rows are
+ * upgraded in place by tokenUpgrade.ts. Never selected outside the token module.
+ */
 export const msTokens = pgTable("ms_tokens", {
   mailboxId: integer("mailbox_id")
     .primaryKey()

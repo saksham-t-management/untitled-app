@@ -30,6 +30,7 @@ import {
   type Account,
   CLIENT_ID,
   fakeMicrosoft,
+  TEST_KEY,
   GRAPH,
   LOGIN,
 } from "@/server/ms/__tests__/fakeMicrosoft";
@@ -180,6 +181,7 @@ describe.skipIf(!hasDb)("Inbox synchronization (simulated Graph)", () => {
         EMAIL_ADMINS: B.id ?? "",
         MS_LOGIN_URL: LOGIN,
         MS_GRAPH_URL: GRAPH,
+        MS_TOKEN_ENCRYPTION_KEY: TEST_KEY,
       }).settings,
       fetch: (u, i) => ms.fetch(u, i),
       now: () => clock.t,

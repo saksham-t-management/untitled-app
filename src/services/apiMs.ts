@@ -191,12 +191,16 @@ export const handleMsConnectPage = createServerOnlyFn(
       htmlPage(
         reason === "removed"
           ? "This approval is no longer offered"
-          : reason === "expired"
-            ? "This approval link has expired"
-            : reason === "used"
-              ? "This approval link was already used"
-              : "Approval link not recognized",
-        `<p>${reason === "removed" ? "Organization-wide mailbox access was removed from T Management; nothing needs to be approved." : reason === "expired" ? "Approval links are valid for seven days." : reason === "used" ? "Each approval link can be used once." : "Check that the whole link was copied."} Ask the person who sent it for a new link.</p>`,
+          : reason === "disabled"
+            ? "Approval links are disabled"
+            : reason === "replaced"
+              ? "This approval link was replaced"
+              : reason === "expired"
+                ? "This approval link has expired"
+                : reason === "used"
+                  ? "This approval link was already used"
+                  : "Approval link not recognized",
+        `<p>${reason === "removed" ? "Organization-wide mailbox access was removed from T Management; nothing needs to be approved." : reason === "disabled" ? esc(d.settings.approvalLinkReason ?? "Mailbox approval links are disabled.") : reason === "replaced" ? "A newer approval link was created after this one, so this one no longer works." : reason === "expired" ? "Approval links are valid for seven days." : reason === "used" ? "Each approval link can be used once." : "Check that the whole link was copied."} Ask the person who sent it for a new link.</p>`,
         410,
       );
     try {
@@ -216,9 +220,7 @@ export const handleMsConnectPage = createServerOnlyFn(
       const inv = await readInvitation(d, token);
       if (!inv.ok) return invalid(inv.reason);
       const t = INVITE_TEXT.delegated_approval;
-      const pinned = d.settings.tenantId
-        ? `<p class="muted">This app only accepts approval for one specific organization (tenant ${esc(d.settings.tenantId)}).</p>`
-        : "";
+      const pinned = `<p class="muted">This link only works for one Microsoft organization (tenant ${esc(d.settings.customerTenantId ?? "")}). Sign in as an administrator of that organization.</p>`;
       return htmlPage(
         t.title,
         `${t.what.map((x) => (x.startsWith("<ul>") ? x : `<p>${x}</p>`)).join("")}

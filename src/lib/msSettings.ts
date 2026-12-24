@@ -28,6 +28,15 @@ export type MsSettings = {
   clientId: string;
   clientSecret: string;
   tenantId: string | null;
+  /** Customer tenant for the mailbox admin-approval link (Update 2); null = links disabled. */
+  customerTenantId: string | null;
+  /** Plain-language reason approval links are disabled, or null. */
+  approvalLinkReason: string | null;
+  /** Raw storage-key material (server-only; never returned by any API). */
+  tokenKey: string;
+  tokenKeysPrevious: string[];
+  /** Former MS_CLIENT_SECRET values that may still open legacy (v1) ciphertext. */
+  legacyClientSecrets: string[];
   linkAuthority: "organizations" | "common";
   emailAdmins: string[];
   pollSec: number;
@@ -40,6 +49,25 @@ export type MsSettings = {
 };
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Tenant GUID normalized to lowercase without braces/whitespace, or null. */
+export function normalizeTenantId(
+  raw: string | null | undefined,
+): string | null {
+  const v = (raw ?? "")
+    .trim()
+    .replace(/^\{(.*)\}$/, "$1")
+    .toLowerCase();
+  return GUID.test(v) ? v : null;
+}
+
+/** 32-byte key as base64/base64url (43–44 chars) or 64 hex chars. Format check only. */
+export const STORAGE_KEY_FORMAT = /^(?:[0-9a-fA-F]{64}|[A-Za-z0-9+/_-]{43}=?)$/;
+const listOf = (v: string | undefined) =>
+  (v ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
 
 export const MS_INT_SETTINGS = {
   pollSec: {
@@ -85,6 +113,28 @@ export function parseMsSettings(env: EnvMap): {
     if (GUID.test(tenantRaw)) tenantId = tenantRaw.toLowerCase();
     else errors.push("MS_TENANT_ID must be a directory (tenant) GUID.");
   }
+  const customerRaw = (env.MS_CUSTOMER_TENANT_ID ?? "").trim();
+  const customerTenantId = normalizeTenantId(customerRaw);
+  const approvalLinkReason = customerTenantId
+    ? null
+    : customerRaw
+      ? "Mailbox approval links are disabled: MS_CUSTOMER_TENANT_ID is not a valid tenant (directory) GUID."
+      : "Mailbox approval links are disabled: set MS_CUSTOMER_TENANT_ID to your organization's Microsoft tenant ID.";
+  if (customerRaw && !customerTenantId)
+    warnings.push(
+      "MS_CUSTOMER_TENANT_ID must be a tenant GUID; approval links are disabled.",
+    );
+  const tokenKey = (env.MS_TOKEN_ENCRYPTION_KEY ?? "").trim();
+  const tokenKeyValid = STORAGE_KEY_FORMAT.test(tokenKey);
+  if (tokenKey && !tokenKeyValid)
+    errors.push(
+      "MS_TOKEN_ENCRYPTION_KEY must be 32 random bytes as base64 (e.g. `openssl rand -base64 32`) or 64 hex characters.",
+    );
+  const tokenKeysPrevious = listOf(env.MS_TOKEN_ENCRYPTION_KEYS_PREVIOUS);
+  if (tokenKeysPrevious.some((k) => !STORAGE_KEY_FORMAT.test(k)))
+    errors.push(
+      "MS_TOKEN_ENCRYPTION_KEYS_PREVIOUS must list keys in the same format as MS_TOKEN_ENCRYPTION_KEY.",
+    );
   const authRaw = (env.MS_LINK_AUTHORITY ?? "").trim().toLowerCase();
   let linkAuthority: MsSettings["linkAuthority"] = "organizations";
   if (authRaw === "common") linkAuthority = "common";
@@ -147,13 +197,17 @@ export function parseMsSettings(env: EnvMap): {
     !publicUrl && "PUBLIC_URL",
     !clientId && "MS_CLIENT_ID",
     !clientSecret && "MS_CLIENT_SECRET",
+    !tokenKey && "MS_TOKEN_ENCRYPTION_KEY",
   ].filter(Boolean) as string[];
-  const configured = missing.length === 0 && isHttpUrl(publicUrl);
+  const configured =
+    missing.length === 0 && isHttpUrl(publicUrl) && tokenKeyValid;
   const reason = configured
     ? null
     : missing.length
       ? `Not configured: set ${missing.join(", ")}.`
-      : "Not configured: PUBLIC_URL is not a valid URL.";
+      : !tokenKeyValid
+        ? "Not configured: MS_TOKEN_ENCRYPTION_KEY is not a valid 32-byte key."
+        : "Not configured: PUBLIC_URL is not a valid URL.";
   const deprecated = (
     Object.keys(MS_DEPRECATED_SETTINGS) as Array<
       keyof typeof MS_DEPRECATED_SETTINGS
@@ -172,6 +226,20 @@ export function parseMsSettings(env: EnvMap): {
       clientId,
       clientSecret,
       tenantId,
+      customerTenantId,
+      approvalLinkReason,
+      tokenKey: tokenKeyValid ? tokenKey : "",
+      tokenKeysPrevious: tokenKeysPrevious.filter((k) =>
+        STORAGE_KEY_FORMAT.test(k),
+      ),
+      // The current client secret may still open v1 rows written before Update 2.
+      legacyClientSecrets: [
+        ...new Set(
+          [clientSecret, ...listOf(env.MS_TOKEN_LEGACY_CLIENT_SECRETS)].filter(
+            Boolean,
+          ),
+        ),
+      ],
       linkAuthority,
       emailAdmins,
       pollSec: ints.pollSec,

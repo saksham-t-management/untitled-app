@@ -29,6 +29,12 @@ type MsStatus = {
     testEndpoints: boolean;
     emailAdminsConfigured: boolean;
     deprecated: string[];
+    customerTenantSet: boolean;
+    approvalLinkReason: string | null;
+    tokenKeySet: boolean;
+    previousTokenKeys: number;
+    legacyClientSecrets: number;
+    tokensPendingUpgrade: number | null;
   };
   capability: {
     signedIn: boolean;
@@ -237,6 +243,9 @@ export function MicrosoftPanel() {
               type="button"
               className={chipCls}
               disabled={busy || !c.canCreateDelegatedLink}
+              title={
+                data.settings.approvalLinkReason ?? disabledWhy ?? undefined
+              }
               onClick={() =>
                 act.mutate({
                   action: "invite",
@@ -250,8 +259,14 @@ export function MicrosoftPanel() {
           <p className="mt-1 text-xs text-[var(--tm-muted)]">
             If Microsoft says your organization must approve the app first, send
             this link to your IT administrator. It approves mailbox connections
-            only; it connects no mailbox.
+            only; it connects no mailbox. Creating a new link cancels the
+            previous unused one.
           </p>
+          {data.settings.approvalLinkReason && (
+            <p className="mt-1 text-xs text-[var(--tm-muted)]">
+              {data.settings.approvalLinkReason}
+            </p>
+          )}
           {link && <LinkBox {...link} />}
         </section>
 
@@ -268,6 +283,18 @@ export function MicrosoftPanel() {
               : data.settings.emailAdminsConfigured
                 ? "Email administrators can see connection status and disconnect mailboxes; they cannot read your mail."
                 : "No email administrators are configured (EMAIL_ADMINS)."}
+          </p>
+          <p className="mt-2 text-xs text-[var(--tm-muted)]">
+            Stored sign-ins are encrypted with a dedicated storage key (
+            {data.settings.tokenKeySet ? "set" : "not set"}
+            {data.settings.previousTokenKeys
+              ? `, ${data.settings.previousTokenKeys} previous`
+              : ""}
+            ), so replacing the Microsoft client secret does not disconnect
+            anyone.
+            {data.settings.tokensPendingUpgrade
+              ? ` ${data.settings.tokensPendingUpgrade} stored sign-in(s) still being moved to the current key.`
+              : ""}
           </p>
           {data.settings.deprecated.length > 0 && (
             <p className="mt-2 text-xs text-[var(--tm-muted)]">
