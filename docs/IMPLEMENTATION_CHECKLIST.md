@@ -3,6 +3,35 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
+## Update 5 — integration and verification
+
+**Baseline before changes:** 39 files, 384 tests. With the default 5 s timeout, 10 database tests timed out (QR62314, ops/cutoff, stage4Fixes, mail partial-import); they still timed out with files run one at a time. The previously reported 331 was out of date. With `--testTimeout=300000 --hookTimeout=300000` the baseline gave **384 passed, 0 failed, 0 skipped**.
+
+**Final run:** `bunx vitest run --testTimeout=300000 --hookTimeout=300000` → 40 files, **390 passed, 0 failed, 0 skipped**. No assertions were removed and no tests were skipped. `tsc --noEmit` shows only the 2 known `ve.vite.config.ts` errors. Biome is clean for every changed file. `bun run rbac:check` reports that the app has no prebaked roles, so there was nothing to check (access is controlled by EMAIL_ADMINS/ACCOUNT_ADMINS and the Update 4 approval states). `bun run build` was not run because nobody asked for it.
+
+New behavior and where it lives:
+- Assistant instructions now say it sees only the current user's connected personal mailboxes (`src/server/assistant/policy.ts`, POLICY_VERSION 2). This is enforced in SQL through `visibleMailboxSql` (`src/server/assistant/chat.ts`, `src/server/ms/service.ts`).
+- `MS_TENANT_ID` is labelled OBSOLETE for the removed organization feature (`src/lib/manifest.ts`, `src/lib/msSettings.ts`). `DIRECTORY_REFRESH_HOURS` was already obsolete.
+- The stale text saying `MS_CLIENT_SECRET` "keys refresh-token encryption" was corrected. Since Update 2 the client secret and `MS_TOKEN_ENCRYPTION_KEY` are independent.
+- The leftover "organization-wide / shared mailbox" sentence was removed from the Microsoft settings panel (`src/components/tm/microsoft.tsx`). Retirement responses for removed endpoints and callbacks stay on purpose, because they deny old requests safely (410, no work, no token request).
+- Settings → Accounts is shown only to `isAccountAdmin` and Email access log only to `isEmailAdmin`. Neither role grants reading anyone else's mail.
+- `docs/microsoft-app-registrations.md` is the manual Entra checklist, **all items PENDING**.
+- Regression tests are in `src/lib/__tests__/update5.test.ts` (6 tests): config documentation and secret flags, obsolete-setting warnings, assistant scope, no organization wording on screens, permission gating in Settings, and that the Entra checklist is documented and still pending.
+
+Areas covered by retained tests (all passing): personal-only Graph requests, organization retirement and obsolete callback/job handling (`retire.test.ts`, `guardsMs.test.ts`), customer-tenant approval links and the separate secret/key lifecycle (`update2.test.ts`), access-log events, filters, export and coalescing, pending/disabled users across APIs, downloads and chat tools, trusted proxy metadata, and reporting/scheduled delivery with a capture mail service.
+
+Browser checks: **none performed**. Playwright reports that Chromium is not installed. Visual checks are still pending on desktop and mobile in light and dark themes for: Overview, office reports, Payroll, Settings, personal connection states, approval-link pages, Email reader/assistant, Email access log and Accounts.
+
+Live checks pending: real Open Dental offices, real Microsoft sign-in and Graph sync, real SMTP delivery, and the real model.
+
+Platform-managed authentication: AIS sign-in and session handling are owned by the platform and were not verified here. Whether the platform provides a managed key for token storage is also unverified, so `MS_TOKEN_ENCRYPTION_KEY` is still required.
+
+Manual Entra tasks pending: every item in `docs/microsoft-app-registrations.md`.
+
+Remaining functional differences: none known beyond those recorded in earlier updates. The organization-wide mailbox feature has been removed on purpose.
+
+Client-data migration, connections to the old server, credential rotation, Entra changes, production cutover and deletion of the old software were **not** performed.
+
 Test run (Update 4): 39 test files, **384 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0012` (application access tables) applied to the development database; nothing reset. `bun run build` not run (not requested).
 
 Previous run (Update 3): 38 test files, **370 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). (Correction: the Update 2 run below was 37 files, not 38; its test count was correct.) `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migrations `0010` (access log table) and `0011` (search last-seen column) applied to the development database; nothing reset. `bun run build` not run (not requested).

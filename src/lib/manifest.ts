@@ -463,11 +463,11 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
         "Microsoft 365 application client secret",
         true,
         "(empty = Microsoft 365 not configured)",
-        "client secret value; also keys refresh-token encryption",
+        "client secret value; independent of MS_TOKEN_ENCRYPTION_KEY (rotating it does not affect stored sign-ins)",
       ],
       [
         "MS_TENANT_ID",
-        "DEPRECATED: no longer activates an organization connection or application authorization; if set, only restricts personal sign-in to that tenant",
+        "OBSOLETE for the removed organization feature: no longer activates an organization connection or application authorization; if set, only restricts personal sign-in to that tenant",
         false,
         "(empty = any organization)",
         "tenant GUID",

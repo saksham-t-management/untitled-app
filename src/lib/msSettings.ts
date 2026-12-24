@@ -14,7 +14,7 @@ export const MS_DELEGATED_SCOPES = [
 /** Settings kept only so old deployments get an explanation (Update 1). */
 export const MS_DEPRECATED_SETTINGS = {
   MS_TENANT_ID:
-    "Deprecated: no longer activates an organization connection or application authorization. If set, it only restricts personal sign-in to that tenant.",
+    "Deprecated (obsolete for the removed organization feature): no longer activates an organization connection or application authorization. If set, it only restricts personal sign-in to that tenant.",
   DIRECTORY_REFRESH_HOURS:
     "Obsolete: organization directory refresh was removed; this value is ignored and schedules nothing.",
 } as const;

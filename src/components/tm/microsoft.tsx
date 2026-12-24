@@ -274,8 +274,7 @@ export function MicrosoftPanel() {
           <h3 className="mb-1 font-medium">Personal mailboxes only</h3>
           <p className="text-xs text-[var(--tm-muted)]">
             Every mailbox is connected by its owner and is visible only to that
-            person, in the inbox and in the assistant. Organization-wide and
-            shared mailbox access has been removed.
+            person, in the inbox and in the assistant.
           </p>
           <p className="mt-2 text-xs text-[var(--tm-muted)]">
             {c.isEmailAdmin
