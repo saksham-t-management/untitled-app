@@ -338,3 +338,57 @@ export const msMailboxSync = pgTable("ms_mailbox_sync", {
   lastError: text("last_error"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+/**
+ * Email access log (Update 3): what signed-in people and their assistant read.
+ * Separate from the operational Graph-read audit (ms_read_audit) and from
+ * connection activity (ms_activity). Append-only except the controlled search
+ * coalescing update; never pruned; no foreign keys so message/mailbox cleanup
+ * cannot remove entries. Query/question text and IP are sensitive metadata,
+ * readable only by EMAIL_ADMINS.
+ */
+export const msAccessLog = pgTable(
+  "ms_access_log",
+  {
+    id: bigint("id", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    /** Event time (a coalesced search refinement moves it forward). */
+    at: ts("at").notNull().defaultNow(),
+    /** Search coalescing only: last time this search (or a suppressed repeat) was run. */
+    lastSeenAt: ts("last_seen_at"),
+    createdAt: created(),
+    /** Server-resolved platform identifier and email of the person. */
+    actorId: text("actor_id").notNull(),
+    actorEmail: text("actor_email"),
+    action: text("action")
+      .$type<
+        | "open"
+        | "search"
+        | "ask"
+        | "agent_open"
+        | "agent_search"
+        | "agent_stats"
+        | "agent_patient_search"
+        | "agent_patient_record"
+      >()
+      .notNull(),
+    messageId: bigint("message_id", { mode: "number" }),
+    mailboxId: integer("mailbox_id"),
+    mailboxAddress: text("mailbox_address"),
+    /** Search text, question (≤300) or query description (≤200). */
+    query: text("query"),
+    resultCount: integer("result_count"),
+    /** Email IDs returned by an assistant search (≤50). */
+    resultIds: jsonb("result_ids").$type<number[]>(),
+    /** office slug + ":" + patient number. */
+    patientRef: text("patient_ref"),
+    chatSessionId: integer("chat_session_id"),
+    correlationId: text("correlation_id"),
+    ip: text("ip"),
+  },
+  (t) => [
+    index("ms_access_log_actor_idx").on(t.actorId, t.id),
+    index("ms_access_log_search_idx").on(t.actorId, t.action, t.mailboxId),
+  ],
+);

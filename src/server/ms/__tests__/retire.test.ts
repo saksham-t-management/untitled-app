@@ -123,6 +123,7 @@ describe.skipIf(!hasDb)("Update 1: organization feature retired", () => {
     who,
     tz: "America/New_York",
     offices: [],
+    audit: { sessionId: 0, correlationId: "test" },
     now: clock.t,
   });
   const count = async (q: string) => Number((await tdb.raw(q))[0].n);

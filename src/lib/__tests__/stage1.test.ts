@@ -158,9 +158,21 @@ describe("config validation", () => {
     expect(emailAllowed("a@tmgmt.com", ["tmgmt.com"])).toBe(true);
     expect(emailAllowed("a@gmail.com", ["tmgmt.com"])).toBe(false);
     expect(sanitize("a\nb\u0000c")).toBe("a b c");
+    // Update 3: forwarding headers are untrusted unless a proxy boundary is configured.
     expect(
-      clientIp(new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" })),
-    ).toBe("1.2.3.4");
+      clientIp(
+        new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }),
+        null,
+        {},
+      ),
+    ).toBeNull();
+    expect(
+      clientIp(
+        new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }),
+        "10.0.0.9",
+        { CLIENT_IP_SOURCE: "x-forwarded-for", TRUSTED_PROXY_HOPS: "1" },
+      ),
+    ).toBe("10.0.0.1");
   });
 });
 

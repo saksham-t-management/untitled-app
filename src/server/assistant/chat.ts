@@ -6,6 +6,12 @@
  */
 import { sql } from "drizzle-orm";
 import type { MsDeps } from "@/server/ms/identity";
+import { randomUUID } from "node:crypto";
+import {
+  AccessLogUnavailable,
+  type ChatAudit,
+  recordAccess,
+} from "@/server/ms/accessLog";
 import { visibleMailboxSql, type Who } from "@/server/ms/service";
 import {
   type ChatModel,
@@ -257,6 +263,11 @@ export async function runChatTurn(
       sql`UPDATE ms_chat_sessions SET busy_until = NULL WHERE id = ${sessionId} AND owner = ${who.id}`,
     );
 
+  // Server-owned correlation for this turn's access-log entries.
+  const chatAudit: ChatAudit = {
+    sessionId,
+    correlationId: `turn-${randomUUID()}`,
+  };
   try {
     // Persisted context is rechecked against current visibility before reuse.
     const history = await usableTurns(d, who, stored);
@@ -269,18 +280,26 @@ export async function runChatTurn(
     // Open email: identity only, and only if the viewer may see it now.
     let openLine = "No email is open.";
     let openEmailId: number | null = null;
+    let openMailbox: { id: number; address: string | null } | null = null;
     if (eid !== null) {
       const r = rowsOf<{
         id: number;
         subject: string | null;
         from_address: string | null;
         received_at: string | null;
+        mailbox_id: number;
+        mailbox_address: string | null;
       }>(
-        await d.db.execute(sql`SELECT x.id, x.subject, x.from_address, x.received_at FROM ms_messages x JOIN ms_mailboxes m ON m.id = x.mailbox_id
+        await d.db.execute(sql`SELECT x.id, x.subject, x.from_address, x.received_at, m.id AS mailbox_id, m.address AS mailbox_address
+          FROM ms_messages x JOIN ms_mailboxes m ON m.id = x.mailbox_id
           WHERE x.id = ${eid} AND ${visibleMailboxSql(who)}`),
       )[0];
       if (r) {
         openEmailId = Number(r.id);
+        openMailbox = {
+          id: Number(r.mailbox_id),
+          address: r.mailbox_address,
+        };
         openLine = `The user has email #${r.id} open (subject: ${JSON.stringify((r.subject ?? "").slice(0, 200))}, from ${r.from_address ?? "unknown"}, received ${localTime(r.received_at ? new Date(r.received_at).toISOString() : null, deps.tz)}). Use get_email to read it.`;
       } else
         emit({
@@ -288,6 +307,16 @@ export async function runChatTurn(
           text: "The open email is not available, so it was not attached.",
         });
     }
+    // The accepted question (with its authorized open-email context) is
+    // recorded before the model sees anything; if it cannot be, stop here.
+    await recordAccess(d, who, {
+      action: "ask",
+      query: message,
+      messageId: openEmailId,
+      mailboxId: openMailbox?.id ?? null,
+      mailboxAddress: openMailbox?.address ?? null,
+      chat: chatAudit,
+    });
     const context = `[Context] Practice-local time: ${localTime(now.toISOString(), deps.tz)} (${deps.tz}). ${openLine}\nOffices: ${deps.offices.map((o) => `${o.name} (${o.slug})`).join("; ") || "none configured"}.\n\n[User message]\n${message}`;
 
     const messages: ModelMessage[] = [];
@@ -333,7 +362,14 @@ export async function runChatTurn(
         emit({ type: "status", text: STATUS[c.name] ?? "Working…" });
         try {
           const out = await runTool(
-            { d, who, tz: deps.tz, offices: deps.offices, now },
+            {
+              d,
+              who,
+              tz: deps.tz,
+              offices: deps.offices,
+              now,
+              audit: chatAudit,
+            },
             c.name,
             c.input,
           );
@@ -408,7 +444,16 @@ export async function runChatTurn(
     return { ok: true };
   } catch (e) {
     await release().catch(() => undefined);
+    // Access entries already written stay recorded; no partial exchange is saved.
     if (e instanceof Cancelled || signal.aborted) return { ok: false };
+    if (e instanceof AccessLogUnavailable) {
+      emit({
+        type: "error",
+        message:
+          "The assistant is unavailable right now because access could not be recorded.",
+      });
+      return { ok: false };
+    }
     if (!(e instanceof ModelError))
       console.error(`[assistant] turn failed: ${(e as Error).name}`);
     emit({ type: "error", message: genericError });

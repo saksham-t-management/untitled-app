@@ -167,7 +167,14 @@ describe.skipIf(!hasDb)("assistant tools and chat (simulated model)", () => {
   let fetchCalls = 0;
   const now = new Date("2026-12-23T15:00:00Z");
   let ids: Record<string, number> = {};
-  const ctx = (who: Who): ToolCtx => ({ d: ms, who, tz: TZ, offices, now });
+  const ctx = (who: Who): ToolCtx => ({
+    d: ms,
+    who,
+    tz: TZ,
+    offices,
+    now,
+    audit: { sessionId: 0, correlationId: "test" },
+  });
   const chatDeps = (model: ChatModel | null): ChatDeps => ({
     ms,
     tz: TZ,

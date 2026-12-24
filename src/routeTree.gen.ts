@@ -34,6 +34,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiCronTickRouteImport } from './routes/api.cron.tick'
 import { Route as ApiDailySnapshotSettingsRouteImport } from './routes/api.daily-snapshot.settings'
 import { Route as ApiDataChecksRunRouteImport } from './routes/api.data-checks.run'
+import { Route as ApiEmailAccessLogRouteImport } from './routes/api.email.access-log'
 import { Route as ApiEmailChatRouteImport } from './routes/api.email.chat'
 import { Route as ApiEmailEmailsRouteImport } from './routes/api.email.emails'
 import { Route as ApiEmailStateRouteImport } from './routes/api.email.state'
@@ -178,6 +179,11 @@ const ApiDataChecksRunRoute = ApiDataChecksRunRouteImport.update({
   path: '/run',
   getParentRoute: () => ApiDataChecksRoute,
 } as any)
+const ApiEmailAccessLogRoute = ApiEmailAccessLogRouteImport.update({
+  id: '/api/email/access-log',
+  path: '/api/email/access-log',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiEmailChatRoute = ApiEmailChatRouteImport.update({
   id: '/api/email/chat',
   path: '/api/email/chat',
@@ -294,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/access-log': typeof ApiEmailAccessLogRoute
   '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
@@ -338,6 +345,7 @@ export interface FileRoutesByTo {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/access-log': typeof ApiEmailAccessLogRoute
   '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
@@ -384,6 +392,7 @@ export interface FileRoutesById {
   '/api/cron/tick': typeof ApiCronTickRoute
   '/api/daily-snapshot/settings': typeof ApiDailySnapshotSettingsRoute
   '/api/data-checks/run': typeof ApiDataChecksRunRoute
+  '/api/email/access-log': typeof ApiEmailAccessLogRoute
   '/api/email/chat': typeof ApiEmailChatRouteWithChildren
   '/api/email/emails': typeof ApiEmailEmailsRouteWithChildren
   '/api/email/state': typeof ApiEmailStateRoute
@@ -430,6 +439,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/access-log'
     | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
@@ -474,6 +484,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/access-log'
     | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
@@ -519,6 +530,7 @@ export interface FileRouteTypes {
     | '/api/cron/tick'
     | '/api/daily-snapshot/settings'
     | '/api/data-checks/run'
+    | '/api/email/access-log'
     | '/api/email/chat'
     | '/api/email/emails'
     | '/api/email/state'
@@ -558,6 +570,7 @@ export interface RootRouteChildren {
   MicrosoftApprovedRoute: typeof MicrosoftApprovedRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCronTickRoute: typeof ApiCronTickRoute
+  ApiEmailAccessLogRoute: typeof ApiEmailAccessLogRoute
   ApiEmailChatRoute: typeof ApiEmailChatRouteWithChildren
   ApiEmailEmailsRoute: typeof ApiEmailEmailsRouteWithChildren
   ApiEmailStateRoute: typeof ApiEmailStateRoute
@@ -746,6 +759,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/data-checks/run'
       preLoaderRoute: typeof ApiDataChecksRunRouteImport
       parentRoute: typeof ApiDataChecksRoute
+    }
+    '/api/email/access-log': {
+      id: '/api/email/access-log'
+      path: '/api/email/access-log'
+      fullPath: '/api/email/access-log'
+      preLoaderRoute: typeof ApiEmailAccessLogRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/email/chat': {
       id: '/api/email/chat'
@@ -1013,6 +1033,7 @@ const rootRouteChildren: RootRouteChildren = {
   MicrosoftApprovedRoute: MicrosoftApprovedRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCronTickRoute: ApiCronTickRoute,
+  ApiEmailAccessLogRoute: ApiEmailAccessLogRoute,
   ApiEmailChatRoute: ApiEmailChatRouteWithChildren,
   ApiEmailEmailsRoute: ApiEmailEmailsRouteWithChildren,
   ApiEmailStateRoute: ApiEmailStateRoute,

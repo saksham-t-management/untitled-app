@@ -14,6 +14,10 @@ const json = (status: number, body: unknown, headers: HeadersInit = {}) => {
 
 const errorResponse = createServerOnlyFn(async (e: unknown) => {
   const { MsError } = await import("@/server/ms/identity");
+  const { AccessLogUnavailable } = await import("@/server/ms/accessLog");
+  // Sensitive results are withheld when their access entry could not be written.
+  if (e instanceof AccessLogUnavailable)
+    return json(503, { error: e.message, code: "audit_unavailable" });
   if (e instanceof MsError) {
     const status =
       e.code === "removed"
@@ -44,8 +48,17 @@ const guard = createServerOnlyFn(async (request: Request) => {
     } as const;
   }
   const { getMsDeps } = await import("@/server/ms/runtime");
+  const { requestClientIp } = await import("@/server/core");
+  const id = v.email ? v.email.trim().toLowerCase() : null;
   return {
-    who: { id: v.email ? v.email.trim().toLowerCase() : null, name: v.name },
+    // Identity and IP are resolved here from the platform session and the
+    // shared IP resolver; never taken from the request body or the model.
+    who: {
+      id,
+      name: v.name,
+      email: id,
+      ip: await requestClientIp(request.headers),
+    },
     deps: await getMsDeps(),
   } as const;
 });
@@ -437,3 +450,71 @@ export const handleChatSession = createServerOnlyFn(
     return s ? json(200, s) : json(404, { error: "Not found." });
   },
 );
+
+// ---------- Email access log (EMAIL_ADMINS only) ----------
+
+/** GET /api/email/access-log?user=&before=&limit=&format=csv */
+export const handleAccessLog = createServerOnlyFn(async (request: Request) => {
+  const g = await guard(request);
+  if ("res" in g) return g.res;
+  const { isEmailAdmin } = await import("@/lib/msSettings");
+  if (!isEmailAdmin(g.deps.settings, g.who.id))
+    return json(403, {
+      error: "Only email administrators can view the email access log.",
+    });
+  const u = new URL(request.url).searchParams;
+  const user = (u.get("user") ?? "").trim().toLowerCase() || null;
+  const beforeRaw = u.get("before");
+  const limitRaw = u.get("limit");
+  const format = u.get("format");
+  if (user && (user.length > 320 || !/^[\x20-\x7e]+$/.test(user)))
+    return json(400, { error: "user is not a valid person identifier." });
+  if (beforeRaw !== null && !/^[1-9]\d{0,15}$/.test(beforeRaw))
+    return json(400, { error: "before must be an entry id." });
+  const {
+    PAGE_DEFAULT,
+    PAGE_MAX,
+    listAccessLog,
+    accessLogPeople,
+    accessLogCsvStream,
+  } = await import("@/server/ms/accessLog");
+  let limit = PAGE_DEFAULT;
+  if (limitRaw !== null) {
+    if (
+      !/^\d{1,4}$/.test(limitRaw) ||
+      Number(limitRaw) < 1 ||
+      Number(limitRaw) > PAGE_MAX
+    )
+      return json(400, { error: `limit must be 1–${PAGE_MAX}.` });
+    limit = Number(limitRaw);
+  }
+  if (format !== null && format !== "csv" && format !== "json")
+    return json(400, { error: "format must be csv." });
+  const before = beforeRaw ? Number(beforeRaw) : null;
+  try {
+    const { audit } = await import("@/server/core");
+    if (format === "csv") {
+      await audit("email_access_log_export", {
+        email: g.who.id,
+        headers: request.headers,
+        detail: { user: user ?? "all" },
+      });
+      const day = new Date().toISOString().slice(0, 10);
+      return new Response(accessLogCsvStream(g.deps, { user, before }), {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="email-access-log-${day}.csv"`,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+    const [page, people] = await Promise.all([
+      listAccessLog(g.deps, { user, before, limit }),
+      before ? Promise.resolve(null) : accessLogPeople(g.deps),
+    ]);
+    return json(200, { ...page, people });
+  } catch (e) {
+    return errorResponse(e);
+  }
+});

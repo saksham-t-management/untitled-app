@@ -4,10 +4,19 @@
  * from platform authentication (ctx.who), never from model arguments. Mailbox
  * visibility is applied on every call; dental reads use stored published
  * snapshots only and never start a pull.
+ *
+ * Update 3: every successful tool read records an agent_* access-log entry
+ * under the server-owned chat (ctx.audit). If the entry cannot be written the
+ * result is withheld and the tool reports itself unavailable.
  */
 import { sql } from "drizzle-orm";
 import { aptStatus, procStatus } from "@/lib/reports/normalize";
 import { addDays, zonedInstant } from "@/lib/stage4/time";
+import {
+  AccessLogUnavailable,
+  type ChatAudit,
+  recordAccess,
+} from "@/server/ms/accessLog";
 import { getEmail } from "@/server/ms/email";
 import type { MsDeps } from "@/server/ms/identity";
 import { visibleMailboxSql, type Who } from "@/server/ms/service";
@@ -24,7 +33,16 @@ export type ToolCtx = {
   tz: string;
   offices: ToolOffice[];
   now: Date;
+  /** Server-owned chat session and turn correlation (never from the model). */
+  audit: ChatAudit;
 };
+
+/** Short description of tool parameters for the access log (no results). */
+const describe = (parts: Array<[string, unknown]>) =>
+  parts
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${k}=${v instanceof Date ? v.toISOString() : String(v)}`)
+    .join("; ");
 
 /** Model sent arguments that do not fit the schema (retried at most twice). */
 export class ToolInputError extends Error {
@@ -210,9 +228,24 @@ async function searchEmails(ctx: ToolCtx, input: unknown) {
       sql`SELECT COUNT(*) AS n FROM ms_messages x JOIN ms_mailboxes m ON m.id = x.mailbox_id WHERE ${where}`,
     ),
   ]);
+  const totalN = Number(rowsOf<{ n: number | string }>(total)[0]?.n ?? 0);
+  const found = rowsOf<Row>(rows);
+  await recordAccess(ctx.d, ctx.who, {
+    action: "agent_search",
+    query: describe([
+      ["query", p.query],
+      ["from", p.from],
+      ["since", p.since],
+      ["until", p.until],
+      ["has_attachments", p.att],
+    ]),
+    resultCount: totalN,
+    resultIds: found.map((r) => Number(r.id)),
+    chat: ctx.audit,
+  });
   return {
-    total: Number(rowsOf<{ n: number | string }>(total)[0]?.n ?? 0),
-    emails: rowsOf<Row>(rows).map((r) => ({
+    total: totalN,
+    emails: found.map((r) => ({
       id: Number(r.id),
       received: localTime(
         r.received_at ? new Date(String(r.received_at)).toISOString() : null,
@@ -238,11 +271,20 @@ async function getEmailTool(ctx: ToolCtx, input: unknown) {
   const id = optInt(o, "id", 1, Number.MAX_SAFE_INTEGER);
   if (id === undefined)
     throw new ToolInputError("id is required (a positive whole number).");
-  const m = await getEmail(ctx.d, ctx.who, id);
+  // The shared reader does not log "open"; the assistant's read is agent_open.
+  const m = await getEmail(ctx.d, ctx.who, id, { accessLog: false });
   if (!m)
     throw new ToolError(
       `Email #${id} was not found or is not available to you.`,
     );
+  await recordAccess(ctx.d, ctx.who, {
+    action: "agent_open",
+    messageId: m.id,
+    mailboxId: m.mailbox.id,
+    mailboxAddress: m.mailbox.address,
+    resultCount: 1,
+    chat: ctx.audit,
+  });
   const cut = (s: string, n: number) => ({
     text: s.length > n ? s.slice(0, n) : s,
     truncated: s.length > n,
@@ -300,6 +342,16 @@ async function emailStats(ctx: ToolCtx, input: unknown) {
       sql`SELECT COUNT(*) AS n FROM ms_messages x JOIN ms_mailboxes m ON m.id = x.mailbox_id WHERE ${where}`,
     ),
   )[0];
+  await recordAccess(ctx.d, ctx.who, {
+    action: "agent_stats",
+    query: describe([
+      ["group_by", g],
+      ["since", since],
+      ["until", until],
+    ]),
+    resultCount: Number(total?.n ?? 0),
+    chat: ctx.audit,
+  });
   return {
     group_by: g,
     timezone: ctx.tz,
@@ -327,7 +379,18 @@ async function findPatients(ctx: ToolCtx, input: unknown) {
   const scope = (loc ? [loc] : ctx.offices).filter((x) =>
     indexed.includes(x.slug),
   );
-  if (!scope.length)
+  const logSearch = (n: number) =>
+    recordAccess(ctx.d, ctx.who, {
+      action: "agent_patient_search",
+      query: describe([
+        ["query", q],
+        ["location", loc?.slug],
+      ]),
+      resultCount: n,
+      chat: ctx.audit,
+    });
+  if (!scope.length) {
+    await logSearch(0);
     return {
       method: null,
       matches: [],
@@ -336,6 +399,7 @@ async function findPatients(ctx: ToolCtx, input: unknown) {
         ? `No published patient data for ${loc.name}.`
         : "No office has published patient data yet.",
     };
+  }
   const offs = sql.join(
     scope.map((x) => sql`${x.slug}`),
     sql`, `,
@@ -368,6 +432,7 @@ async function findPatients(ctx: ToolCtx, input: unknown) {
   );
   const name = (slug: string) =>
     ctx.offices.find((x) => x.slug === slug)?.name ?? slug;
+  await logSearch(Math.min(rows.length, 20));
   return {
     method,
     matches: rows.slice(0, 20).map((r) => ({
@@ -429,6 +494,13 @@ async function patientRecord(ctx: ToolCtx, input: unknown) {
   const by = (r: string) =>
     recs.filter((x) => x.resource === r).map((x) => x.data);
   const p = by("patients")[0];
+  // Reference only (office + patient number); never the record's contents.
+  await recordAccess(ctx.d, ctx.who, {
+    action: "agent_patient_record",
+    patientRef: { office: off.slug, patNum: pat },
+    resultCount: p ? 1 : 0,
+    chat: ctx.audit,
+  });
   if (!p)
     return {
       found: false,
@@ -734,5 +806,13 @@ export async function runTool(
     throw new ToolInputError(
       `Unknown tool ${String(name).slice(0, 40)}. Tools: ${TOOL_NAMES.join(", ")}.`,
     );
-  return f(ctx, input);
+  try {
+    return await f(ctx, input);
+  } catch (e) {
+    if (e instanceof AccessLogUnavailable)
+      throw new ToolError(
+        "This information is unavailable right now (access could not be recorded). Tell the user it is unavailable.",
+      );
+    throw e;
+  }
 }

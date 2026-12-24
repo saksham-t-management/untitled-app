@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import type { MsDeps } from "@/server/ms/identity";
 import { nowOf } from "@/server/ms/identity";
 import { safeWebLink } from "@/server/ms/normalize";
+import { recordAccess, recordSearch } from "@/server/ms/accessLog";
 import { visibleMailboxSql, type Who } from "@/server/ms/service";
 
 const rowsOf = <T>(r: unknown): T[] =>
@@ -122,13 +123,15 @@ export async function listEmails(
   p: { mailboxId?: number | null; q?: string },
 ): Promise<{ rows: EmailListRow[]; total: number } | null> {
   if (!who.id) return { rows: [], total: 0 };
+  let mailboxAddress: string | null = null;
   if (p.mailboxId != null) {
-    const ok = rowsOf(
+    const ok = rowsOf<{ address: string | null }>(
       await d.db.execute(
-        sql`SELECT m.id FROM ms_mailboxes m WHERE m.id = ${p.mailboxId} AND ${visibleMailboxSql(who)}`,
+        sql`SELECT m.id, m.address FROM ms_mailboxes m WHERE m.id = ${p.mailboxId} AND ${visibleMailboxSql(who)}`,
       ),
     );
     if (!ok.length) return null;
+    mailboxAddress = ok[0].address;
   }
   const words = (p.q ?? "")
     .toLowerCase()
@@ -153,6 +156,16 @@ export async function listEmails(
       sql`SELECT COUNT(*) AS n FROM ms_messages x JOIN ms_mailboxes m ON m.id = x.mailbox_id WHERE ${where}`,
     ),
   ]);
+  const totalN = Number(rowsOf<{ n: number | string }>(total)[0]?.n ?? 0);
+  // A nonempty search is an audited access (coalesced); plain polling is not.
+  // If it cannot be recorded, the results are not returned (throws).
+  if (words.length)
+    await recordSearch(d, who, {
+      mailboxId: p.mailboxId ?? null,
+      mailboxAddress,
+      query: p.q ?? "",
+      resultCount: totalN,
+    });
   return {
     rows: rowsOf<Record<string, unknown>>(rows).map((r) => ({
       id: Number(r.id),
@@ -166,12 +179,22 @@ export async function listEmails(
       hasAttachments: !!r.has_attachments,
       preview: (r.body_preview as string) ?? null,
     })),
-    total: Number(rowsOf<{ n: number | string }>(total)[0]?.n ?? 0),
+    total: totalN,
   };
 }
 
-/** One message if visible (null otherwise, with no metadata); the read is audited. */
-export async function getEmail(d: MsDeps, who: Who, id: number) {
+/**
+ * One message if visible (null otherwise, with no metadata); the read is
+ * audited. `accessLog: "open"` (the Email page) records an access-log entry;
+ * the assistant passes `false` and records its own agent_open instead, so one
+ * read never yields two open entries.
+ */
+export async function getEmail(
+  d: MsDeps,
+  who: Who,
+  id: number,
+  opts: { accessLog: "open" | false } = { accessLog: "open" },
+) {
   if (!who.id || !Number.isSafeInteger(id) || id <= 0) return null;
   const r = rowsOf<Record<string, unknown>>(
     await d.db.execute(sql`SELECT x.id, x.mailbox_id, x.subject, x.from_name, x.from_address, x.to_addresses, x.cc_addresses, x.categories,
@@ -183,12 +206,21 @@ export async function getEmail(d: MsDeps, who: Who, id: number) {
   if (!r) return null;
   await d.db.execute(sql`INSERT INTO ms_read_audit (actor, mailbox_id, message_id, action, status, item_count, created_at)
     VALUES (${who.id}, ${Number(r.mailbox_id)}, ${Number(r.id)}, 'read_message', 'ok', 1, ${nowOf(d).toISOString()})`);
+  if (opts.accessLog === "open")
+    await recordAccess(d, who, {
+      action: "open",
+      messageId: Number(r.id),
+      mailboxId: Number(r.mailbox_id),
+      mailboxAddress: (r.mailbox_address as string) ?? null,
+      resultCount: 1,
+    });
   const newest = (r.body_newest as string) ?? "";
   return {
     id: Number(r.id),
     mailbox: {
       id: Number(r.mailbox_id),
       name: (r.mailbox_name as string) ?? (r.mailbox_address as string) ?? "",
+      address: (r.mailbox_address as string) ?? null,
       kind: r.mailbox_kind as string,
     },
     subject: (r.subject as string) ?? null,

@@ -3,7 +3,9 @@
 Status keys: **Implemented** · **Controlled-tested** (synthetic inputs / isolated database schema) · **Browser-tested** (screen checked in a real browser) · **Live-tested** (against a real Open Dental office) · **Awaiting secrets** · **Blocked** (platform constraint).
 Nothing is **Live-tested**: no Open Dental credentials have been supplied. Nothing is **Browser-tested**: this sandbox has no Chromium (Playwright reports it missing).
 
-Test run (Update 2): 38 test files, **356 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0009` applied to the development database (adds `ms_invitations.revoked_at`; nothing reset). `bun run build` not run (not requested).
+Test run (Update 3): 38 test files, **370 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=120000`). (Correction: the Update 2 run below was 37 files, not 38; its test count was correct.) `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migrations `0010` (access log table) and `0011` (search last-seen column) applied to the development database; nothing reset. `bun run build` not run (not requested).
+
+Previous run (Update 2): 38 test files, **356 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`). `tsc --noEmit`: only the 2 known `ve.vite.config.ts` errors. Migration `0009` applied to the development database (adds `ms_invitations.revoked_at`; nothing reset). `bun run build` not run (not requested).
 
 Previous run (Update 1): 37 test files, **342 tests passed, 0 failed, 0 skipped** (`bunx vitest run --testTimeout=90000`; database tests need the longer timeout because each statement round-trips to managed Postgres — with the 5 s default, 12 database tests in `ms.test.ts`/`mail.test.ts` already timed out before this update). `tsc --noEmit`: only the 2 known errors in the platform's `ve.vite.config.ts`. `bun run build` was not run (not requested).
 
@@ -17,6 +19,32 @@ Previous run (stage 4 review fixes): 27 test files, 261 tests passing (256 from 
 
 Previous run (stage 4): 26 files, 256 tests.
 Previous run (stage 3 review fixes): 22 files, 207 tests.
+
+## Update 3 — Email access log
+
+A separate, append-only record of what signed-in people and their assistant read. The operational Graph-read audit (`ms_read_audit`) and the connection activity log (`ms_activity`) are unchanged and kept separate. Nothing here is Live- or Browser-tested; the model and mail/patient data were simulated.
+
+| Requirement | Code | Tests (run, passing) | Implemented | Controlled-tested |
+|---|---|---|---|---|
+| Table `ms_access_log`: id, time, platform identifier + email, action, email id, mailbox id/address, query/question, result count, ≤50 returned email ids, patient ref (`office:patnum`), chat session, turn correlation, IP. No foreign keys, so message/mailbox/job cleanup can never prune it | `emailSchema.ts`, migrations 0010–0011 | `accessLog.test.ts` | Yes | Yes |
+| Eight actions: `open`, `search`, `ask`, `agent_open`, `agent_search`, `agent_stats`, `agent_patient_search`, `agent_patient_record` | `recordAccess`, `email.ts`, `tools.ts`, `chat.ts` | `accessLog.test.ts` (each asserted) | Yes | Yes |
+| Actor, mailbox ownership, chat session and IP come only from the server (platform session → `guard`, shared IP resolver, server-owned chat); model arguments carrying such fields are rejected as unknown fields | `apiMs.ts` `guard`, `ToolCtx.audit` | `accessLog.test.ts` | Yes | Yes |
+| Limits: question first 300 characters, other query descriptions 200, whitespace collapsed, control characters dropped. Patient records logged as `office:patient-number` only. No subjects, bodies, attachments, record contents, tool results, credentials, codes or tokens | `clipText`, tool instrumentation | `accessLog.test.ts` (privacy assertions on every stored field) | Yes | Yes |
+| Email page: opening a visible email logs `open`; a nonempty search logs `search` with its count; polling without text logs nothing; unauthorized reads log nothing | `getEmail`, `listEmails` | `accessLog.test.ts` | Yes | Yes |
+| Assistant: an accepted question logs `ask` (with its authorized open email and mailbox) **before** the model sees anything; every tool read logs its `agent_*` action under the same chat session and turn correlation; the assistant's email read uses the shared reader with logging off, so no duplicate `open` | `runChatTurn`, `runTool`, `getEmail(..., { accessLog: false })` | `accessLog.test.ts` | Yes | Yes |
+| Failed or cancelled chats keep the entries already written; still no partial conversation exchange is saved | `chat.ts` | `accessLog.test.ts` | Yes | Yes |
+| If a required entry cannot be written, results are withheld: Email page → 503 "access could not be recorded"; tools → "unavailable" error to the model (no data); chat stops before the model is called | `AccessLogUnavailable`, `errorResponse`, `runTool` | `accessLog.test.ts` (writes blocked by a test-only constraint) | Yes | Yes |
+| Search coalescing (same person and same mailbox only — "all my mailboxes" is its own scope): identical text within 10 minutes of the logged entry is not logged again; a refinement within 30 seconds of that search's last run (either text extends the other, case-insensitive) updates text/count/time. One transaction per search under a per-person+mailbox advisory lock, so concurrent requests cannot double-insert. This is the only update path; there is no edit/delete API | `recordSearch` | `accessLog.test.ts` (incl. 6 concurrent calls → 1 entry) | Yes | Yes |
+| `GET /api/email/access-log?user=&before=&limit=&format=csv`: platform guard, then **EMAIL_ADMINS only** (403 otherwise); validated `user`, `before` (id cursor) and `limit` (1–200, default 50); newest first; person list for the filter. GET only (POST/PUT/DELETE → 405) | `handleAccessLog`, `listAccessLog`, `accessLogPeople`, route | `accessLog.test.ts`, `integration5e.test.ts` (route guard) | Yes | Yes |
+| CSV: follows the person filter; streamed in 1,000-row cursor pages with **no row limit** (an error ends the download with a failure, never a silently short file); RFC 4180 quoting; cells beginning with `= + - @`, tab or CR are prefixed with `'`. Each export is itself recorded in the platform audit log | `accessLogCsvStream`, `csvCell` | `accessLog.test.ts` | Yes | Yes |
+| Settings → Email access log (shown only to email administrators): loads on demand; person filter; date/time, person, action, mailbox/email or patient reference, query and count, returned email ids, chat and correlation, IP; "Show older" cursor paging; "Download CSV" for the current filter; empty/loading/error states | `src/components/tm/accessLog.tsx`, `settings.tsx` | type-checked; not browser-tested | Yes | Server side only |
+| IP: one shared resolver for the access log, the platform audit log and any app-owned rate limit (the app currently has none). Default `CLIENT_IP_SOURCE=peer`: the direct connection address from the server runtime; `X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` are ignored because clients can set them. `x-forwarded-for` (with `TRUSTED_PROXY_HOPS`, taking the address appended by the outermost trusted proxy, never the client-written left side) or `x-real-ip` only when configured for a proxy that overwrites the header. CF-Connecting-IP is never accepted. Invalid values are recorded as unknown | `src/lib/clientIp.ts`, `requestClientIp`, `clientIp` | `accessLog.test.ts`, `stage1.test.ts` | Yes | Yes |
+
+Unknown: whether the AIS proxy overwrites forwarding headers is not documented to this app, so the default records the direct peer (likely the platform proxy's address, or "unknown"). Once AIS confirms its proxy boundary, set `CLIENT_IP_SOURCE`/`TRUSTED_PROXY_HOPS` accordingly.
+
+Tests changed: new `src/server/assistant/__tests__/accessLog.test.ts` (14). `stage1.test.ts`: the old "first X-Forwarded-For hop" assertion now expects untrusted forwarding to be ignored. Assistant tests pass a server-side chat correlation to tools.
+
+Not done (by instruction): Update 4.
 
 ## Update 2 — customer approval links and client-secret-independent token storage
 
@@ -164,7 +192,7 @@ Microsoft app registration (Microsoft Entra ID → App registrations):
 Also run a package install so `@anthropic-ai/sdk` (listed in `package.json`) is installed.
 
 ### Other optional settings
-`PLAYBOOK_TZ` (America/New_York), `FEATURE_EXTENDED_TABS` (false), `OD_BASE_URL`, `OD_TIMEOUT_MS`, `OD_RETRIES`, `OD_CONCURRENCY`, `SYNC_ENABLED`, `SYNC_*` cadences, `LEDGER_ENABLED`, report/Stage 4 timing settings, `DATA_CHECKS`, `REPORT_CHECK_TIME`, `COPY_CHECK_TIME` — each listed with its default, range and purpose in Settings → Configuration manifest and in `.env.example`.
+`CLIENT_IP_SOURCE` (`peer`; see Update 3 before changing), `TRUSTED_PROXY_HOPS` (1), `PLAYBOOK_TZ` (America/New_York), `FEATURE_EXTENDED_TABS` (false), `OD_BASE_URL`, `OD_TIMEOUT_MS`, `OD_RETRIES`, `OD_CONCURRENCY`, `SYNC_ENABLED`, `SYNC_*` cadences, `LEDGER_ENABLED`, report/Stage 4 timing settings, `DATA_CHECKS`, `REPORT_CHECK_TIME`, `COPY_CHECK_TIME` — each listed with its default, range and purpose in Settings → Configuration manifest and in `.env.example`.
 
 ### Operations
 - Background lanes start at server boot (after `SYNC_BOOT_DELAY_SECONDS`): dental sync, reports, operations (cutoffs/deliveries/freezes/checks), mail, patient index. The external cron call wakes all of them. Page and assistant reads use stored data only.

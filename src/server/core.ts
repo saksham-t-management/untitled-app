@@ -37,12 +37,26 @@ export const audit = createServerOnlyFn(
       await db.insert(auditLog).values({
         event: sanitize(event, 60),
         userEmail: p.email ? sanitize(p.email, 254) : null,
-        ip: p.headers ? clientIp(p.headers) : null,
+        ip: p.headers ? await requestClientIp(p.headers) : null,
         detail,
       });
     } catch (e) {
       console.error("[audit] write failed", (e as Error).message);
     }
+  },
+);
+
+/** Trusted client IP for the current request (shared by every log and rate limit). */
+export const requestClientIp = createServerOnlyFn(
+  async (headers: Headers): Promise<string | null> => {
+    let peer: string | null = null;
+    try {
+      const { getRequestIP } = await import("@tanstack/react-start/server");
+      peer = getRequestIP() ?? null;
+    } catch {
+      peer = null; // outside a request context
+    }
+    return clientIp(headers, peer);
   },
 );
 

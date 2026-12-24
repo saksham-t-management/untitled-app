@@ -46,6 +46,28 @@ const SYNC_PURPOSE: Record<string, string> = {
 
 export const CONFIG_MANIFEST: ManifestEntry[] = [
   {
+    name: "CLIENT_IP_SOURCE",
+    purpose:
+      "Where logs and rate limits take the client IP from. peer = direct connection only (forwarding headers ignored). Use x-forwarded-for / x-real-ip only behind a proxy that overwrites that header",
+    secret: false,
+    default: "peer",
+    validation: "peer | x-forwarded-for | x-real-ip",
+    feature: "Core",
+    afterChange: "Restart",
+    stage1: "used",
+  },
+  {
+    name: "TRUSTED_PROXY_HOPS",
+    purpose:
+      "With x-forwarded-for: number of trusted proxies that append to the header; the address they appended is used",
+    secret: false,
+    default: "1",
+    validation: "whole number 1–5",
+    feature: "Core",
+    afterChange: "Restart",
+    stage1: "used",
+  },
+  {
     name: "NODE_ENV",
     purpose: "production enables strict startup validation",
     secret: false,

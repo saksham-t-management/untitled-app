@@ -1,0 +1,1 @@
+ALTER TABLE "ms_access_log" ADD COLUMN "last_seen_at" timestamp with time zone;

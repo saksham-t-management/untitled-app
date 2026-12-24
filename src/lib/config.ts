@@ -1,4 +1,5 @@
 import { parseAssistantSettings } from "@/lib/assistantSettings";
+import { parseIpSettings, resolveClientIp } from "@/lib/clientIp";
 import { parseMsSettings } from "@/lib/msSettings";
 import { parseStage4Settings } from "@/lib/stage4Settings";
 import { type EnvMap, parseOffices } from "@/lib/offices";
@@ -86,6 +87,7 @@ export function validateConfig(env: EnvMap): ConfigReport {
 
   const sync = parseSyncSettings(env);
   errors.push(...sync.errors);
+  errors.push(...parseIpSettings(env).errors);
   if (isPlaceholder(env.SYNC_CRON_SECRET))
     errors.push("SYNC_CRON_SECRET is a placeholder value.");
   if (env.SYNC_CRON_SECRET && env.SYNC_CRON_SECRET.trim().length < 24)
@@ -147,9 +149,15 @@ export function sanitize(v: unknown, max = 200): string {
   );
 }
 
-/** First X-Forwarded-For hop (set by the platform proxy), else X-Real-IP. */
-export function clientIp(headers: Headers): string | null {
-  const xff = headers.get("x-forwarded-for");
-  if (xff) return sanitize(xff.split(",")[0].trim(), 64) || null;
-  return sanitize(headers.get("x-real-ip") ?? "", 64) || null;
+/**
+ * Client IP through the shared resolver (`@/lib/clientIp`). Forwarding headers
+ * are honoured only when CLIENT_IP_SOURCE declares a trusted proxy boundary;
+ * otherwise the direct peer (or null when unknown).
+ */
+export function clientIp(
+  headers: Headers,
+  peer: string | null = null,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  return resolveClientIp(headers, peer, parseIpSettings(env).settings);
 }

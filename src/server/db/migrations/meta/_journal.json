@@ -71,6 +71,20 @@
       "when": 1798109038313,
       "tag": "0009_supreme_the_twelve",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798109916624,
+      "tag": "0010_sticky_nuke",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798110436454,
+      "tag": "0011_clear_marten_broadcloak",
+      "breakpoints": true
     }
   ]
 }

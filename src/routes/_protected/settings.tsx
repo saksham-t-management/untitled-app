@@ -8,8 +8,9 @@ import {
   useAppState,
   validateRangeSearch,
 } from "@/components/tm/shell";
+import { AccessLogPanel } from "@/components/tm/accessLog";
 import { MicrosoftPanel } from "@/components/tm/microsoft";
-import { DataChecksPanel } from "@/components/tm/stage4";
+import { api, DataChecksPanel } from "@/components/tm/stage4";
 import {
   PayrollSettingsPanel,
   PlaybooksPanel,
@@ -30,6 +31,12 @@ function SettingsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["config-status"],
     queryFn: () => getConfigStatus(),
+  });
+  // Same query as the Microsoft 365 card; the API enforces admin access again.
+  const { data: ms } = useQuery({
+    queryKey: ["microsoft"],
+    queryFn: () =>
+      api<{ capability: { isEmailAdmin: boolean } }>("/api/microsoft"),
   });
   const cfg = app?.config;
   const officeList = (app?.locations?.offices ?? []).map((o) => ({
@@ -71,6 +78,7 @@ function SettingsPage() {
         </Panel>
       )}
       <MicrosoftPanel />
+      {ms?.capability.isEmailAdmin && <AccessLogPanel />}
       <PlaybooksPanel offices={officeList} />
       <SnapshotSettingsPanel offices={officeList} />
       <PayrollSettingsPanel />

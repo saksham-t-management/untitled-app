@@ -38,7 +38,14 @@ export type FlowKind = "personal" | "org_consent" | "delegated_approval";
 export type InvitePurpose = "org_consent" | "delegated_approval";
 
 /** A signed-in platform user's identifier (lowercased email); null in open-access mode. */
-export type Who = { id: string | null; name?: string | null };
+export type Who = {
+  id: string | null;
+  name?: string | null;
+  /** Server-resolved platform email (access log). */
+  email?: string | null;
+  /** Server-resolved client IP via the shared resolver (access log). */
+  ip?: string | null;
+};
 
 export async function logActivity(
   d: MsDeps,
