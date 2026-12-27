@@ -15,6 +15,26 @@ export const methodNotAllowed = (allow: string) => () =>
     headers: { "content-type": "application/json", allow },
   });
 
+const processStartedAt = new Date(
+  Date.now() - process.uptime() * 1000,
+).toISOString();
+
+/** Nonsecret build identity, plus the payments filter the loaded code produces. */
+const buildInfo = createServerOnlyFn(async (timezone: string) => {
+  const { odFilterValue } = await import("@/server/sync/engine");
+  const { CHANGE_FILTERS } = await import("@/server/od/endpoints");
+  const revision = [
+    process.env.APP_REVISION,
+    process.env.GIT_COMMIT_SHA,
+    process.env.SOURCE_COMMIT,
+  ].find((v) => v && /^[0-9a-f]{7,40}$/i.test(v.trim()));
+  return {
+    revision: revision?.trim() ?? null,
+    processStartedAt,
+    paymentsFilter: `${CHANGE_FILTERS.payments}=${odFilterValue(CHANGE_FILTERS.payments, new Date(), timezone)}`,
+  };
+});
+
 export const handleHealth = createServerOnlyFn(async (request: Request) => {
   const { getConfig, resolveViewer, locationsPayload } = await import(
     "@/server/core"
@@ -35,6 +55,7 @@ export const handleHealth = createServerOnlyFn(async (request: Request) => {
     status: healthy ? "ok" : "degraded",
     database: db,
     time: new Date().toISOString(),
+    build: await buildInfo(report.timezone),
   };
   const viewer = await resolveViewer(request.headers).catch(() => null);
   if (viewer?.ok) {

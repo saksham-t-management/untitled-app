@@ -118,6 +118,7 @@ async function runJob(
     now: deps.now,
     signal,
     sleep: deps.sleep,
+    log: deps.log,
   };
   let resolved = mode;
   if (mode === "auto") {

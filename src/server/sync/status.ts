@@ -9,6 +9,13 @@ const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
+/** True when the stored error does not describe the latest attempt. */
+export const isPreviousError = (
+  errorAt: string | null,
+  attemptAt: string | null,
+  active: boolean,
+) => !!errorAt && (active || (!!attemptAt && attemptAt > errorAt));
+
 /** Throws on database failure — callers must not turn that into "no snapshot". */
 export const collectStatuses = createServerOnlyFn(
   async (): Promise<OfficeSyncStatus[]> => {
@@ -82,6 +89,8 @@ export const collectStatuses = createServerOnlyFn(
         lastAttemptAt: iso(st?.last_attempt_at),
         lastError: failed ? (st?.last_error ?? null) : null,
         lastErrorAt: failed ? lastErrAt : null,
+        lastErrorPrevious:
+          failed && isPreviousError(lastErrAt, iso(st?.last_attempt_at), !!job),
         lastFullAt: iso(st?.last_full_at),
         nextDue:
           o.status === "configured" && deps.settings.enabled

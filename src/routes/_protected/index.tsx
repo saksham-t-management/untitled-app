@@ -225,6 +225,16 @@ function GroupOverview({
                     <TableCell className="max-w-64 text-xs">
                       {o.error ? (
                         <span className="text-red-600">{o.error}</span>
+                      ) : st?.lastError && st.lastErrorPrevious ? (
+                        <span className="text-[var(--tm-muted)]">
+                          {st.activity === "idle"
+                            ? "Last attempt interrupted"
+                            : st.activity === "running"
+                              ? "Retrying now"
+                              : "Retry queued"}
+                          . Previous attempt failed ({fmtTime(st.lastErrorAt)}):{" "}
+                          {st.lastError}
+                        </span>
                       ) : st?.lastError ? (
                         <span className="text-red-600">{st.lastError}</span>
                       ) : o.warnings.length ? (

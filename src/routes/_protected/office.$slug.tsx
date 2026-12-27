@@ -167,8 +167,18 @@ function OfficePage() {
                   </dd>
                   {s.lastError && (
                     <>
-                      <dt className="text-[var(--tm-muted)]">Last error</dt>
-                      <dd className="break-words text-red-600">
+                      <dt className="text-[var(--tm-muted)]">
+                        {s.lastErrorPrevious
+                          ? "Previous attempt failed"
+                          : "Last error"}
+                      </dt>
+                      <dd
+                        className={
+                          s.lastErrorPrevious
+                            ? "break-words text-[var(--tm-muted)]"
+                            : "break-words text-red-600"
+                        }
+                      >
                         {s.lastError}{" "}
                         <span className="font-mono text-xs">
                           ({fmtTime(s.lastErrorAt)})

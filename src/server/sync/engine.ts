@@ -21,6 +21,8 @@ export type EngineCtx = {
   now?: () => Date;
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
+  /** Sanitized diagnostics only: office, endpoint, filter and attempt ids. */
+  log?: (msg: string) => void;
 };
 
 export type SyncResult = {
@@ -54,6 +56,9 @@ export function odDateTime(d: Date, tz: string): string {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 }
 const odDate = (d: Date, tz: string) => odDateTime(d, tz).slice(0, 10);
+/** Change-filter value in the format Open Dental documents for that filter. */
+export const odFilterValue = (filter: string, d: Date, tz: string) =>
+  DATE_ONLY_FILTERS.has(filter) ? odDate(d, tz) : odDateTime(d, tz);
 const daysAgo = (now: Date, n: number) =>
   new Date(now.getTime() - n * 86400000);
 
@@ -575,7 +580,14 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
       addPat,
       { from: lookStart, to: null },
     );
-    const payFrom = odDate(daysAgo(now, settings.paymentWindowDays), tz);
+    const payFrom = odFilterValue(
+      CHANGE_FILTERS.payments,
+      daysAgo(now, settings.paymentWindowDays),
+      tz,
+    );
+    ctx.log?.(
+      `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${payFrom}`,
+    );
     const pays = await run.sweep(
       "payments",
       OD_PATHS.payments,
@@ -695,14 +707,14 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
     const payNums: number[] = [];
     const sinceStr = odDateTime(since, tz);
     for (const [res, filter] of Object.entries(CHANGE_FILTERS)) {
+      const value = odFilterValue(filter, since, tz);
+      ctx.log?.(
+        `[sync] office=${office} generation=${gen} mode=incremental GET /${res} ${filter}=${value}`,
+      );
       const r = await run.sweep(
         res,
         `/${res}`,
-        {
-          [filter]: DATE_ONLY_FILTERS.has(filter)
-            ? sinceStr.slice(0, 10)
-            : sinceStr,
-        },
+        { [filter]: value },
         settings.rosterCap,
         (rows) => {
           for (const row of rows) {

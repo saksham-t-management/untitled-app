@@ -27,6 +27,8 @@ export type OfficeSyncStatus = {
   lastAttemptAt: string | null;
   lastError: string | null;
   lastErrorAt: string | null;
+  /** The error is from an earlier attempt; a newer one is queued, running or was interrupted. */
+  lastErrorPrevious: boolean;
   lastFullAt: string | null;
   nextDue: string | null;
   health: "none" | "ok" | "stale" | "incomplete" | "failed";
