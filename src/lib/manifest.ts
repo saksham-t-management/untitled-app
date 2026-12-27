@@ -575,7 +575,7 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
   ...(
     [
       [
-        "ANTHROPIC_API_KEY",
+        "AIS_ANTHROPIC_API_KEY",
         "Anthropic API key for the email assistant",
         true,
         "(empty = assistant unavailable)",

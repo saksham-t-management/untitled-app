@@ -42,14 +42,14 @@ describe("assistant configuration and policy", () => {
     });
     expect(await anthropicModel(s)).toEqual({
       ok: false,
-      reason: expect.stringMatching(/ANTHROPIC_API_KEY/),
+      reason: expect.stringMatching(/AIS_ANTHROPIC_API_KEY/),
     });
     expect(
       parseAssistantSettings({ EMAIL_CHAT_EFFORT: "max" }).errors[0],
     ).toMatch(/EMAIL_CHAT_EFFORT/);
     // With a key but no SDK installed in this sandbox: reported unavailable, never substituted.
     const r = await anthropicModel(
-      parseAssistantSettings({ ANTHROPIC_API_KEY: "sk-test" }).settings,
+      parseAssistantSettings({ AIS_ANTHROPIC_API_KEY: "sk-test" }).settings,
     );
     if (!r.ok) expect(r.reason).toMatch(/unavailable/);
   });

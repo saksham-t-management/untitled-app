@@ -95,8 +95,8 @@ export function validateConfig(env: EnvMap): ConfigReport {
     errors.push("SYNC_CRON_SECRET must be at least 24 characters.");
 
   errors.push(...parseAssistantSettings(env).errors);
-  if (isPlaceholder(env.ANTHROPIC_API_KEY))
-    errors.push("ANTHROPIC_API_KEY is a placeholder value.");
+  if (isPlaceholder(env.AIS_ANTHROPIC_API_KEY))
+    errors.push("AIS_ANTHROPIC_API_KEY is a placeholder value.");
   const ms = parseMsSettings(env);
   errors.push(...ms.errors);
   warnings.push(...ms.warnings);

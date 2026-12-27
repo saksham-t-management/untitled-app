@@ -188,7 +188,7 @@ Across all rows: **Browser-tested = pending** (Playwright reports Chromium missi
 | 13 | Microsoft personal connections, delegated approval link, reconnect/disconnect (organization connections, organization links and directory selection removed in Update 1) | `src/server/ms/identity.ts`, `service.ts`, `src/services/apiMs.ts`, `/microsoft/*`, `src/components/tm/microsoft.tsx` | `ms.test.ts`, `guardsMs.test.ts`, `integration5e.test.ts` | Yes | Yes (simulated identity/Graph) | Pending | No | No Microsoft auth library installed: protocol implemented with `jose`; refresh tokens keyed from MS_CLIENT_SECRET |
 | 14 | Durable background Inbox sync, retained messages, visibility, freshness | `src/server/ms/mail.ts`, `runtime.ts` | `mail.test.ts` | Yes | Yes (simulated Graph) | n/a | No | Quoted-history detection is heuristic |
 | 15 | Inbox search/reader/quoted history; responsive navigation | `src/components/tm/email.tsx`, `src/server/ms/email.ts`, `/email` | `mail.test.ts` (server paths, zero Graph calls) | Yes | Server side only | Pending | No | UI compiles and builds; not viewed |
-| 16 | Five assistant tools, patient index, fixed-field patient records, private streamed chat, original policy | `src/server/assistant/*`, `src/components/tm/assistant.tsx` | `assistant.test.ts`, `guardsMs.test.ts` | Yes | Yes (simulated model) | Pending | **Unavailable** until `@anthropic-ai/sdk` is installed and ANTHROPIC_API_KEY set | Model `claude-opus-5-5` and `output_config.effort` unconfirmed |
+| 16 | Five assistant tools, patient index, fixed-field patient records, private streamed chat, original policy | `src/server/assistant/*`, `src/components/tm/assistant.tsx` | `assistant.test.ts`, `guardsMs.test.ts` | Yes | Yes (simulated model) | Pending | **Unavailable** until `@anthropic-ai/sdk` is installed and AIS_ANTHROPIC_API_KEY set | Model `claude-opus-5-5` and `output_config.effort` unconfirmed |
 | 17 | Configuration, redacted Settings, deployment and operations docs | `src/lib/manifest.ts`, `src/lib/*Settings.ts`, `.env.example`, this document | `stage1.test.ts`, `ms.test.ts`, `assistant.test.ts`, `integration5e.test.ts` (no secrets or server modules in client code; build bundle grep) | Yes | Yes | Pending | n/a | — |
 
 ### Stage 5E verification performed
@@ -259,7 +259,7 @@ Microsoft app registration (Microsoft Entra ID → App registrations):
 ### Email assistant (optional)
 | Setting | Purpose | Default |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Anthropic API key (server-only) | — (assistant unavailable) |
+| `AIS_ANTHROPIC_API_KEY` | Anthropic API key (server-only) | — (assistant unavailable) |
 | `EMAIL_MODEL` | Model identifier; availability is confirmed before use; no fallback model | `claude-opus-5-5` |
 | `EMAIL_CHAT_EFFORT` | `low`, `medium` or `high` | `medium` |
 
@@ -590,12 +590,12 @@ Known limitations (5C): stored bodies are capped at 500,000 characters; quoted-h
 
 ## Stage 5D — Email assistant
 
-Nothing is **Live-tested**: no ANTHROPIC_API_KEY has been supplied, and the Anthropic SDK is **listed in package.json but not installed** in this sandbox (packages cannot be installed here; the lockfile is updated by the next install). Until it is installed and a key is set, only the assistant reports "unavailable". Nothing is **Browser-tested** (no browser). Chat behaviour was exercised with a simulated streaming model.
+Nothing is **Live-tested**: no AIS_ANTHROPIC_API_KEY has been supplied, and the Anthropic SDK is **listed in package.json but not installed** in this sandbox (packages cannot be installed here; the lockfile is updated by the next install). Until it is installed and a key is set, only the assistant reports "unavailable". Nothing is **Browser-tested** (no browser). Chat behaviour was exercised with a simulated streaming model.
 
 | Requirement | Implementation | Implemented | Controlled-tested | Browser-tested | Live-tested |
 |---|---|---|---|---|---|
 | **Model and secrets** | | | | | |
-| Server-only ANTHROPIC_API_KEY (redacted), EMAIL_MODEL (default `claude-opus-5-5`), EMAIL_CHAT_EFFORT=medium; manifest + `.env.example` | `src/lib/assistantSettings.ts` | Yes | Yes | n/a | No |
+| Server-only AIS_ANTHROPIC_API_KEY (redacted), EMAIL_MODEL (default `claude-opus-5-5`), EMAIL_CHAT_EFFORT=medium; manifest + `.env.example` | `src/lib/assistantSettings.ts` | Yes | Yes | n/a | No |
 | Anthropic streaming SDK (`messages.stream`), loaded only if installed; configured model confirmed with `models.retrieve` before use (cached); no other provider/model substituted, no invented responses; missing SDK/key/model → only the assistant is unavailable | `src/server/assistant/model.ts` | Yes | Partly (unavailable paths; the SDK call itself is untested here) | No | No |
 | Generic public provider errors; logs carry only error class/status | `model.ts`, `chat.ts` | Yes | Yes | n/a | No |
 | **Patient index** | | | | | |

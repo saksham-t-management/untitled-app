@@ -389,6 +389,9 @@ describe.skipIf(!hasDb)(
           .find((l) => l.path === "/appointments")
           ?.params.get("DateTStamp");
         expect(since).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        expect(
+          f.log.find((l) => l.path === "/payments")?.params.get("DateEntry"),
+        ).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(f.log.some((l) => l.path === "/patients")).toBe(false);
       });
 

@@ -33,6 +33,17 @@ const FILTERS: Record<string, (row: Row, v: string) => boolean> = {
   dateEnd: (r, v) => String(r.AptDateTime ?? "").slice(0, 10) <= v,
 };
 
+/** Documented value formats; the real API answers 400 to anything else. */
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const FORMATS: Record<string, [RegExp, string]> = {
+  DateTStamp: [DATE_TIME, "yyyy-MM-dd HH:mm:ss"],
+  SecDateTEdit: [DATE_TIME, "yyyy-MM-dd HH:mm:ss"],
+  DateEntry: [DATE, "yyyy-MM-dd"],
+  dateStart: [DATE, "yyyy-MM-dd"],
+  dateEnd: [DATE, "yyyy-MM-dd"],
+};
+
 export function fakeOd(opts: FakeOptions) {
   const log: FakeReq[] = [];
   let inFlight = 0;
@@ -63,6 +74,13 @@ export function fakeOd(opts: FakeOptions) {
       for (const f of opts.unsupportedFilters ?? [])
         if (u.searchParams.has(f))
           return new Response(`${f} not supported`, { status: 400 });
+      for (const [k, v] of u.searchParams) {
+        const format = FORMATS[k];
+        if (format && !format[0].test(v))
+          return Response.json(`${k} format must be ${format[1]}.`, {
+            status: 400,
+          });
+      }
       const parts = req.path.split("/").filter(Boolean);
       const resource = parts[0];
       if (parts.length === 2) {

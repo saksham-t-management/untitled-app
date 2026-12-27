@@ -5,6 +5,7 @@ import { OdError, type OdClient, type Params } from "@/server/od/client";
 import {
   CHANGE_FILTERS,
   CRITICAL_GLOBALS,
+  DATE_ONLY_FILTERS,
   GLOBAL_RESOURCES,
   OD_PATHS,
   PATIENT_HISTORY,
@@ -574,7 +575,7 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
       addPat,
       { from: lookStart, to: null },
     );
-    const payFrom = odDateTime(daysAgo(now, settings.paymentWindowDays), tz);
+    const payFrom = odDate(daysAgo(now, settings.paymentWindowDays), tz);
     const pays = await run.sweep(
       "payments",
       OD_PATHS.payments,
@@ -587,7 +588,7 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
           if (n) payNums.push(n);
         }
       },
-      { from: payFrom.slice(0, 10), to: today },
+      { from: payFrom, to: today },
     );
     const claimFrom = odDateTime(daysAgo(now, settings.rosterLookbackDays), tz);
     const claims = await run.sweep(
@@ -697,7 +698,11 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
       const r = await run.sweep(
         res,
         `/${res}`,
-        { [filter]: sinceStr },
+        {
+          [filter]: DATE_ONLY_FILTERS.has(filter)
+            ? sinceStr.slice(0, 10)
+            : sinceStr,
+        },
         settings.rosterCap,
         (rows) => {
           for (const row of rows) {

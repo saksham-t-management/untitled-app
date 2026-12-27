@@ -18,7 +18,7 @@ export function parseAssistantSettings(env: EnvMap): {
   errors: string[];
 } {
   const errors: string[] = [];
-  const apiKey = (env.ANTHROPIC_API_KEY ?? "").trim();
+  const apiKey = (env.AIS_ANTHROPIC_API_KEY ?? "").trim();
   const model = (env.EMAIL_MODEL ?? "").trim() || DEFAULT_EMAIL_MODEL;
   if (!/^[A-Za-z0-9._:@-]{3,100}$/.test(model))
     errors.push("EMAIL_MODEL must be a model identifier.");
@@ -33,7 +33,7 @@ export function parseAssistantSettings(env: EnvMap): {
       effort,
       reason: apiKey
         ? null
-        : "The email assistant is not configured (set ANTHROPIC_API_KEY).",
+        : "The email assistant is not configured (set AIS_ANTHROPIC_API_KEY).",
     },
     errors,
   };

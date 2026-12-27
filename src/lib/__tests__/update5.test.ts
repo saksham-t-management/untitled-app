@@ -22,14 +22,14 @@ describe("Update 5 integration", () => {
       "MS_TOKEN_ENCRYPTION_KEY",
       "SMTP_PASSWORD",
       "SYNC_CRON_SECRET",
-      "ANTHROPIC_API_KEY",
+      "AIS_ANTHROPIC_API_KEY",
     ])
       expect(by.has(n), n).toBe(true);
     for (const n of [
       "MS_CLIENT_SECRET",
       "MS_TOKEN_ENCRYPTION_KEY",
       "SMTP_PASSWORD",
-      "ANTHROPIC_API_KEY",
+      "AIS_ANTHROPIC_API_KEY",
     ])
       expect(by.get(n)?.secret, n).toBe(true);
     expect(by.get("MS_TENANT_ID")?.purpose).toMatch(/^OBSOLETE/);

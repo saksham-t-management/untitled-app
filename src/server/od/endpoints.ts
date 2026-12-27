@@ -26,6 +26,9 @@ export const CHANGE_FILTERS = {
   payments: "DateEntry",
 } as const;
 
+/** Filters Open Dental accepts only as "yyyy-MM-dd"; a time part is a 400. */
+export const DATE_ONLY_FILTERS: ReadonlySet<string> = new Set(["DateEntry"]);
+
 /** Reference / ordinary resources fetched globally with the ordinary cap. */
 export const GLOBAL_RESOURCES = [
   "providers",
