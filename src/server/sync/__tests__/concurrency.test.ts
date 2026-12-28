@@ -12,6 +12,7 @@ import { createTestDb, hasDb } from "./testDb";
 
 const settings = {
   ...parseSyncSettings({
+    SYNC_OFFICE_CONCURRENCY: "2",
     SYNC_RETRY_DELAY_SECONDS: "0",
     SYNC_SAMPLE_PATIENTS: "0",
   }).settings,

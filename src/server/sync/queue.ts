@@ -31,6 +31,13 @@ const LOCK_KEY = 727201;
 /** Interruptions one job may survive; stops a pull that itself kills the worker. */
 const MAX_INTERRUPTIONS = 50;
 
+/**
+ * Short updates of an office that already has a snapshot go before hours-long
+ * full pulls of the same priority, so its figures do not wait for the others.
+ */
+const FULL_LAST = sql`(COALESCE(jobs.payload->>'mode', 'auto') = 'full'
+  OR NOT EXISTS (SELECT 1 FROM od_live l WHERE l.office = jobs.office))`;
+
 export function createQueue(db: Db) {
   return {
     /**
@@ -89,7 +96,7 @@ export function createQueue(db: Db) {
           WHERE kind = ${KIND} AND (
             (status = 'queued' AND attempts < max_attempts AND run_after <= clock_timestamp())
             OR (status = 'running' AND lease_until <= clock_timestamp()))
-          ORDER BY priority, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+          ORDER BY priority, ${FULL_LAST}, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE jobs SET status = 'running', worker_id = ${workerId},
           attempts = attempts + CASE WHEN status = 'queued' THEN 1 ELSE 0 END,
           payload = CASE WHEN status = 'queued' THEN payload ELSE jsonb_set(payload, '{interruptions}',
@@ -151,7 +158,7 @@ export function createQueue(db: Db) {
     /** Active jobs with queue position (1 = next). */
     async active(): Promise<Array<JobRow & { position: number }>> {
       const r = await db.execute(sql`
-        SELECT *, row_number() OVER (ORDER BY (status = 'running') DESC, priority, run_after, id)::int AS position
+        SELECT *, row_number() OVER (ORDER BY (status = 'running') DESC, priority, ${FULL_LAST}, run_after, id)::int AS position
         FROM jobs WHERE kind = ${KIND} AND status IN ('queued', 'running')`);
       return rowsOf<JobRow & { position: number }>(r);
     },

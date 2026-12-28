@@ -232,7 +232,7 @@ describe("pacing settings", () => {
   it("defaults to 1 second, and to 5 without the extra permissions", () => {
     expect(p({})).toMatchObject({
       errors: [],
-      settings: { odIntervalSec: 1, officeConcurrency: 2 },
+      settings: { odIntervalSec: 1, officeConcurrency: 4 },
     });
     const free = { OD_EXTRA_PERMISSIONS_CONFIRMED: "false" };
     expect(p(free)).toMatchObject({

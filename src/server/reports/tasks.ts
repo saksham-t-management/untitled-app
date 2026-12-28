@@ -14,6 +14,7 @@ export type TaskKind =
   | "np"
   | "prior"
   | "sched"
+  | "totals"
   | "capture"
   | "playbook"
   | "freeze"
@@ -28,6 +29,7 @@ export const TASK_KINDS: TaskKind[] = [
   "np",
   "prior",
   "sched",
+  "totals",
 ];
 /** Stage 4 operations lane (cutoff capture, deliveries, freezes, data checks). */
 export const OPS_KINDS: TaskKind[] = ["capture", "playbook", "freeze", "check"];

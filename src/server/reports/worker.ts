@@ -29,6 +29,7 @@ import {
   refreshLedger,
 } from "@/server/reports/ledger";
 import type { TaskQueue, TaskRow } from "@/server/reports/tasks";
+import { refreshTotals, TOTALS_KEY, totalsDue } from "@/server/reports/totals";
 import { viewsNeedUpkeep, viewUpkeep } from "@/server/reports/views";
 import type { Db } from "@/server/sync/store";
 
@@ -97,6 +98,12 @@ export async function scheduleReportTasks(
       queued.push(`ledger:${o.slug}`);
     }
     if (deps.report.ledgerEnabled) {
+      if (
+        totalsDue(await readCache(deps.db, "totals", o.slug, TOTALS_KEY), now)
+      ) {
+        await deps.tasks.enqueue("totals", o.slug, { reason: "schedule" }, 55);
+        queued.push(`totals:${o.slug}`);
+      }
       const s4 = s4Of(deps);
       if (
         dueNpMonths(await readCaches(deps.db, "np", o.slug), today, now, s4)
@@ -155,6 +162,15 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
       now,
       deps.report,
       { force: t.payload.force, months: t.payload.months, clock: deps.now },
+    );
+  }
+  if (t.kind === "totals") {
+    if (!deps.report.ledgerEnabled) return { skipped: "ledger disabled" };
+    return refreshTotals(
+      deps.db,
+      clientFor(deps, office, signal),
+      t.office,
+      deps.now,
     );
   }
   if (t.kind === "np" || t.kind === "prior" || t.kind === "sched") {

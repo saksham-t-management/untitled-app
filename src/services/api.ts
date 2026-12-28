@@ -296,13 +296,17 @@ export const overviewPayload = createServerOnlyFn(
       "@/server/reports/serve"
     );
     const req = ctx.req as import("@/lib/reports/ranges").RangeRequest;
-    const rows = await Promise.all(
+    const { readTotals, withTotals } = await import("@/server/reports/totals");
+    const totals = await readTotals(ctx.deps.db, req.range);
+    const now = new Date();
+    const stored = await Promise.all(
       offices
         .filter((o) => o.keys === "configured")
         .map((o) =>
           overviewOffice(ctx.deps.db, o.slug, req, ctx.today, ctx.deps.tasks),
         ),
     );
+    const rows = stored.map((r) => withTotals(r, totals.get(r.slug), now));
     const byName = new Map(offices.map((o) => [o.slug, o]));
     return {
       range: req.range,
@@ -311,8 +315,11 @@ export const overviewPayload = createServerOnlyFn(
         pending: offices.filter((o) => o.keys === "pending").length,
         reporting: rows.filter((r) => r.reporting).length,
         failed: offices.filter(
-          (o) => o.keys === "error" || o.health === "failed",
+          (o) =>
+            o.keys === "error" ||
+            (o.health === "failed" && !o.lastErrorPrevious),
         ).length,
+        downloading: offices.filter((o) => o.activity !== "idle").length,
       },
       totals: sumOverview(rows),
       offices: rows.map((r) => ({

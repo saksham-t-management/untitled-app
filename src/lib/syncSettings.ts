@@ -28,7 +28,7 @@ export const SYNC_INT_SETTINGS = {
   },
   officeConcurrency: {
     env: "SYNC_OFFICE_CONCURRENCY",
-    def: 2,
+    def: 4,
     min: 1,
     max: 16,
     whole: true,

@@ -103,10 +103,12 @@ describe.skipIf(!hasDb)(
       };
       const queued = await scheduleReportTasks(deps, { arCheck: true });
       expect(queued.sort()).toEqual(
-        ["ar", "ledger", "np", "prior", "sched"].map((k) => `${k}:${o.slug}`),
+        ["ar", "ledger", "np", "prior", "sched", "totals"].map(
+          (k) => `${k}:${o.slug}`,
+        ),
       );
       const results = await drainTasks(deps);
-      expect(results).toHaveLength(5);
+      expect(results).toHaveLength(6);
       expect(results.every((r) => r.ok)).toBe(true);
       const opts = {
         office: o.slug,

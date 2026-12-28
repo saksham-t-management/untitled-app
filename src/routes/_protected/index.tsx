@@ -107,6 +107,7 @@ function GroupOverview({
   const q = useQuery({
     queryKey: ["overview-report", params, sig],
     queryFn: () => getOverviewReport({ data: params }),
+    refetchInterval: 60_000,
   });
   if (q.isLoading) return <Skeleton className="h-72 w-full" />;
   if (q.error || !q.data)
@@ -125,16 +126,32 @@ function GroupOverview({
         <Stat
           label="Reporting offices"
           value={`${counts.reporting} / ${counts.configured}`}
-          hint="with a published snapshot / configured"
+          hint="with figures / configured"
         />
         <Stat
           label="Pending offices"
           value={count(counts.pending)}
           hint="awaiting keys"
         />
-        <Stat label="Failed offices" value={count(counts.failed)} />
-        <Stat label="Patients" value={count(totals.patients)} />
-        <Stat label="Booked appointments" value={count(totals.booked)} />
+        <Stat
+          label="Failed offices"
+          value={count(counts.failed)}
+          hint={
+            counts.downloading
+              ? `${counts.downloading} detail downloads running or queued`
+              : undefined
+          }
+        />
+        <Stat
+          label="Patients"
+          value={count(totals.patients)}
+          hint="all on file, including inactive"
+        />
+        <Stat
+          label="Booked appointments"
+          value={count(totals.booked)}
+          hint="including completed and broken"
+        />
         <Stat label="Claims" value={count(totals.claims)} />
         <Stat
           label="Completed production"
@@ -153,6 +170,30 @@ function GroupOverview({
           hint="estimated − paid, all claims"
         />
       </StatGrid>
+      {offices.some((o) => !o.reporting) && (
+        <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          Totals do not include:{" "}
+          {offices
+            .filter((o) => !o.reporting)
+            .map((o) => o.name)
+            .join(", ")}
+          .
+        </p>
+      )}
+      {offices.some((o) => o.source === "snapshot" || o.figuresStale) && (
+        <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          Older or partial figures (see “Figures as of”):{" "}
+          {offices
+            .filter((o) => o.source === "snapshot" || o.figuresStale)
+            .map((o) =>
+              o.source === "snapshot"
+                ? `${o.name} (recently active patients only)`
+                : o.name,
+            )
+            .join(", ")}
+          .
+        </p>
+      )}
       {totals.incompleteOffices.length > 0 && (
         <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
           Some offices lack source data for a measure (
@@ -174,7 +215,8 @@ function GroupOverview({
                   "Planned",
                   "Acceptance",
                   "Claims",
-                  "Snapshot",
+                  "Figures as of",
+                  "Detail snapshot",
                   "Notes",
                 ].map((h) => (
                   <TableHead key={h} className="text-xs">
@@ -217,8 +259,11 @@ function GroupOverview({
                     <TableCell className="text-right tabular-nums text-[13px]">
                       {count(o.claims)}
                     </TableCell>
+                    <TableCell className="text-xs">
+                      {o.figuresAt ? fmtTime(o.figuresAt) : "—"}
+                    </TableCell>
                     <TableCell className="font-mono text-xs">
-                      {o.reporting
+                      {o.generationId
                         ? `#${o.generationId} · ${fmtTime(o.publishedAt)}`
                         : "none"}
                     </TableCell>
@@ -241,7 +286,7 @@ function GroupOverview({
                         <span title={o.warnings.join("\n")}>
                           <Pill tone="warn">{o.warnings.length} warnings</Pill>
                         </span>
-                      ) : o.reporting ? (
+                      ) : o.generationId ? (
                         ""
                       ) : (
                         <span className="text-[var(--tm-muted)]">
@@ -255,7 +300,7 @@ function GroupOverview({
               {offices.length === 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={10}
+                    colSpan={11}
                     className="text-center text-xs text-[var(--tm-muted)]"
                   >
                     No configured offices have keys yet.

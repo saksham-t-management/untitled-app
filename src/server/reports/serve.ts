@@ -235,7 +235,12 @@ export async function officeReport(
 
 export type OverviewOffice = {
   slug: string;
+  /** Has figures to show, from whole-practice totals or a snapshot. */
   reporting: boolean;
+  /** Snapshot figures cover only patients with recent activity. */
+  source: "totals" | "snapshot" | null;
+  figuresAt: string | null;
+  figuresStale: boolean;
   generationId: number | null;
   publishedAt: string | null;
   builtAt: string | null;
@@ -276,7 +281,7 @@ export function sumOverview(offices: OverviewOffice[]) {
     acceptancePct:
       comp === null || plan === null || denom === 0
         ? null
-        : Math.round((comp / denom) * 10000) / 100,
+        : (comp / denom) * 100,
     incompleteOffices: offices
       .filter((o) => o.reporting)
       .filter((o) =>
@@ -301,6 +306,9 @@ export async function overviewOffice(
       return {
         slug,
         reporting: false,
+        source: null,
+        figuresAt: null,
+        figuresStale: false,
         generationId: null,
         publishedAt: null,
         builtAt: null,
@@ -320,6 +328,9 @@ export async function overviewOffice(
     return {
       slug,
       reporting: true,
+      source: "snapshot",
+      figuresAt: v.live.startedAt,
+      figuresStale: false,
       generationId: v.generationId,
       publishedAt: v.live.publishedAt,
       builtAt: v.builtAt,
@@ -342,6 +353,9 @@ export async function overviewOffice(
     return {
       slug,
       reporting: false,
+      source: null,
+      figuresAt: null,
+      figuresStale: false,
       generationId: null,
       publishedAt: null,
       builtAt: null,

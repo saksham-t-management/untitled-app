@@ -435,7 +435,7 @@ export const odMonthCache = pgTable(
   "od_month_cache",
   {
     office: text("office").notNull(),
-    kind: text("kind").$type<"np" | "prior" | "sched">().notNull(),
+    kind: text("kind").$type<"np" | "prior" | "sched" | "totals">().notNull(),
     month: text("month").notNull(),
     status: text("status").$type<"ok" | "failed" | "truncated">().notNull(),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }),

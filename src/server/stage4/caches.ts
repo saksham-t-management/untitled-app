@@ -19,7 +19,7 @@ import type { Db } from "@/server/sync/store";
 const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 
-export type CacheKind = "np" | "prior" | "sched";
+export type CacheKind = "np" | "prior" | "sched" | "totals";
 export type CacheRow = {
   office: string;
   kind: CacheKind;
@@ -64,7 +64,7 @@ export async function readCache(
   );
 }
 
-async function storeOk(
+export async function storeOk(
   db: Db,
   office: string,
   kind: CacheKind,
@@ -85,7 +85,7 @@ async function storeOk(
   ] as never);
 }
 
-async function storeFailure(
+export async function storeFailure(
   db: Db,
   office: string,
   kind: CacheKind,
