@@ -29,6 +29,9 @@ export const chipCls =
 export const inputCls =
   "h-7 rounded-md border border-[var(--tm-border)] bg-[var(--tm-card)] px-2 text-[13px] text-[var(--tm-text)]";
 
+/** The app server did not answer; the hosting layer replied in its place. */
+export class ServerUnavailableError extends Error {}
+
 /** JSON request to the Stage 4 API (same-origin, platform session cookie). */
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, {
@@ -36,9 +39,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   const text = await r.text();
-  const body = text
-    ? (JSON.parse(text) as T & { error?: string })
-    : ({} as T & { error?: string });
+  let body = {} as T & { error?: string };
+  try {
+    if (text) body = JSON.parse(text);
+  } catch {
+    // Gateways answer in plain text or HTML while the app is unreachable.
+    if (r.ok || r.status >= 500)
+      throw new ServerUnavailableError(
+        "The server is temporarily unavailable. Please try again in a moment.",
+      );
+  }
   if (!r.ok) throw new Error(body.error ?? `Request failed (${r.status})`);
   return body;
 }
@@ -122,7 +132,10 @@ export function DailySnapshotCard({ configured }: { configured: string[] }) {
       api<SnapshotResponse>(
         `/api/daily-snapshot?${new URLSearchParams({ ...(date ? { date } : {}), ...(live ? { live: "1" } : {}) })}`,
       ),
-    refetchInterval: 5 * 60 * 1000,
+    retry: (failures, e) =>
+      failures < (e instanceof ServerUnavailableError ? 5 : 3),
+    refetchInterval: (query) =>
+      query.state.status === "error" ? 20_000 : 5 * 60 * 1000,
   });
   const sheet = q.data?.sheet;
   const ordered = useMemo(
@@ -202,9 +215,22 @@ export function DailySnapshotCard({ configured }: { configured: string[] }) {
       </div>
       {q.isLoading && <Skeleton className="h-64 w-full" />}
       {q.error && (
-        <p className="text-[13px] text-red-600">
-          Could not load the Daily SnapShot: {(q.error as Error).message}
-        </p>
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+          <p className="text-red-600">
+            {sheet
+              ? "Could not update the Daily SnapShot; showing the last figures loaded."
+              : "Could not load the Daily SnapShot."}{" "}
+            {q.error.message}
+          </p>
+          <button
+            type="button"
+            className={chipCls}
+            disabled={q.isFetching}
+            onClick={() => q.refetch()}
+          >
+            {q.isFetching ? "Trying again…" : "Try again"}
+          </button>
+        </div>
       )}
       {sheet && (
         <>

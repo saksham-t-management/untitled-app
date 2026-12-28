@@ -52,7 +52,7 @@ export function Stat({
       <p className="text-xs text-[var(--tm-muted)]">{label}</p>
       <p
         className={cn(
-          "mt-1 text-xl font-semibold tabular-nums",
+          "mt-1 text-xl font-semibold tabular-nums [overflow-wrap:anywhere]",
           value === "—" && "text-[var(--tm-muted)]",
         )}
         title={value === "—" ? "Unavailable: source data missing" : undefined}
@@ -66,7 +66,7 @@ export function Stat({
 
 export function StatGrid({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13.5rem),1fr))] gap-3">
       {children}
     </div>
   );
