@@ -676,19 +676,24 @@ describe.skipIf(!hasDb)(
         );
         const again = await q.claim("w2", 60);
         expect(again?.id).toBe(j1!.id);
-        expect(again?.attempts).toBe(2);
+        expect(again?.attempts).toBe(1); // an interruption is not a failed attempt
         await q.complete(again!.id, "w1", {}); // stale worker cannot complete
         expect(
           (await t.raw(`SELECT status FROM jobs WHERE id=$1`, [j1!.id]))[0]
             .status,
         ).toBe("running");
         await q.complete(again!.id, "w2", { ok: true });
-        // Exhausted abandoned job is marked failed.
+        // A job interrupted again and again is marked failed.
+        const interrupted = (n: number) =>
+          t.raw(
+            `UPDATE jobs SET lease_until = now() - interval '1 second', attempts = max_attempts,
+              payload = jsonb_set(payload, '{interruptions}', to_jsonb($2::int)) WHERE id = $1`,
+            [j2?.id, n],
+          );
         const j2 = await q.claim("w1", 60);
-        await t.raw(
-          `UPDATE jobs SET lease_until = now() - interval '1 second', attempts = max_attempts WHERE id = $1`,
-          [j2!.id],
-        );
+        await interrupted(49);
+        expect(await q.recover()).toBe(0);
+        await interrupted(50);
         expect(await q.recover()).toBe(1);
         await t.raw(`DELETE FROM jobs`);
       });

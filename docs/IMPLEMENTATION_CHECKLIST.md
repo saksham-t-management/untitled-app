@@ -647,7 +647,9 @@ Tested with simulated Open Dental responses and isolated Postgres schemas unless
 
 **Order of deployment.** Publishing applies migrations. In the preview, run `bun run db:migrate` before editing code that needs a new table. If code does run first, readiness pauses the workers instead of failing each office.
 
-**Limits.** At 5 s per request a full rebuild takes about 1.4 h per 1,000 patient requests for each key. When per-patient recovery is needed, hourly updates become full rebuilds. Raw-data tabs show their fetch time but do not blank days after it.
+**Continuing pulls.** An interrupted full rebuild continues where it stopped (`od_progress`, `SYNC_RESUME_HOURS`, default 48 h); an interruption does not use an attempt. Pull jobs use kind `pull`, so workers of earlier versions cannot take them.
+
+**Limits.** The default is 1 s per request (all office keys were verified to have paid API permissions on 2026-12-28): about 17 min per 1,000 requests for each key. With ApiReadAll only it is 5 s, about 1.4 h per 1,000. When per-patient recovery is needed, hourly updates become full rebuilds. Raw-data tabs show their fetch time but do not blank days after it.
 
 ## Known limitations
 - **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and recovers as described in Update 6.

@@ -310,6 +310,24 @@ export const odRequestPace = pgTable("od_request_pace", {
   cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
 });
 
+/**
+ * What an unfinished full pull has completed, so a restart continues it. A
+ * finished step has key 0 and its result; per-patient (or per-payment) work
+ * has one row per number, written with that patient's records.
+ */
+export const odProgress = pgTable(
+  "od_progress",
+  {
+    generationId: integer("generation_id")
+      .notNull()
+      .references(() => odGenerations.id, { onDelete: "cascade" }),
+    step: text("step").notNull(),
+    key: bigint("key", { mode: "number" }).notNull().default(0),
+    data: jsonb("data"),
+  },
+  (t) => [primaryKey({ columns: [t.generationId, t.step, t.key] })],
+);
+
 /** Change filters an office's Open Dental rejected; not sent again until retried. */
 export const odFilterRejections = pgTable(
   "od_filter_rejections",

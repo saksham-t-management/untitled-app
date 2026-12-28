@@ -4,7 +4,21 @@ import type { PreparedRow } from "@/lib/resources";
 import * as schema from "@/server/db/schema";
 
 export type Db = NeonHttpDatabase<typeof schema>;
-const { odGenerations, odRecords, odPulls, odSyncState } = schema;
+const { odGenerations, odRecords, odPulls, odProgress, odSyncState } = schema;
+
+/** The outcome of one finished step of a full pull, with what it reported. */
+export type StepData = {
+  result: unknown;
+  findings: schema.SyncFinding[];
+  failures: Array<{ resource: string; error: string }>;
+  known: string[];
+};
+export type Progress = {
+  steps: Map<string, StepData>;
+  /** Patients or payments completed, per kind of work. */
+  done: Map<string, Set<number>>;
+};
+type Lease = { jobId: number; workerId: string };
 
 type Meta = {
   complete: boolean;
@@ -55,8 +69,67 @@ export function createSyncStore(db: Db) {
         set: upsertSet,
       });
 
+  const markDone = (gen: number, step: string, key: number) =>
+    db
+      .insert(odProgress)
+      .values({ generationId: gen, step, key })
+      .onConflictDoNothing();
+
   return {
     db,
+    /**
+     * Reopen the office's newest unfinished full pull that is recent enough
+     * and newer than the live snapshot. It keeps its original start time, so
+     * the next incremental covers everything changed while it was running.
+     */
+    async resumeFull(office: string, maxAgeHours: number) {
+      const r = await db.execute(sql`
+        UPDATE od_generations SET status = 'building', error = NULL, finished_at = NULL, findings = '[]'::jsonb
+        WHERE id = (SELECT g.id FROM od_generations g
+          WHERE g.office = ${office} AND g.kind = 'full' AND g.status IN ('building', 'failed')
+            AND g.started_at > now() - make_interval(hours => ${maxAgeHours}::int)
+            AND g.id > COALESCE((SELECT generation_id FROM od_live WHERE office = ${office}), 0)
+            AND EXISTS (SELECT 1 FROM od_progress p WHERE p.generation_id = g.id)
+          ORDER BY g.id DESC LIMIT 1)
+        RETURNING id`);
+      return rowsOf<{ id: number }>(r)[0]?.id ?? null;
+    },
+
+    async progress(gen: number): Promise<Progress> {
+      const r = await db.execute(sql`
+        SELECT step, key, data FROM od_progress WHERE generation_id = ${gen}`);
+      const out: Progress = { steps: new Map(), done: new Map() };
+      for (const x of rowsOf<{
+        step: string;
+        key: string | number;
+        data: StepData | null;
+      }>(r)) {
+        if (x.data) {
+          out.steps.set(x.step, x.data);
+          continue;
+        }
+        const set = out.done.get(x.step) ?? new Set<number>();
+        set.add(Number(x.key));
+        out.done.set(x.step, set);
+      }
+      return out;
+    },
+
+    async saveStep(gen: number, step: string, data: StepData) {
+      await db
+        .insert(odProgress)
+        .values({ generationId: gen, step, key: 0, data })
+        .onConflictDoUpdate({
+          target: [odProgress.generationId, odProgress.step, odProgress.key],
+          set: { data: sql`excluded.data` },
+        });
+    },
+
+    /** The pull is finished, or must not be continued. */
+    async clearProgress(gen: number) {
+      await db.delete(odProgress).where(eq(odProgress.generationId, gen));
+    },
+
     async begin(
       office: string,
       kind: "full" | "incremental",
@@ -123,6 +196,8 @@ export function createSyncStore(db: Db) {
       office: string,
       patNum: number,
       byResource: Record<string, PreparedRow[]>,
+      /** Record the patient as completed for this kind of work, in the same transaction. */
+      track?: string,
     ) {
       const resources = Object.keys(byResource);
       const del = db
@@ -141,7 +216,11 @@ export function createSyncStore(db: Db) {
           out.push(insertQuery(gen, office, res, rows.slice(i, i + CHUNK)));
         return out;
       });
-      await db.batch([del, ...inserts]);
+      await db.batch([
+        del,
+        ...inserts,
+        ...(track ? [markDone(gen, track, patNum)] : []),
+      ]);
     },
 
     /** Replace records sharing a reference key (e.g. paysplits of one PayNum). */
@@ -151,6 +230,7 @@ export function createSyncStore(db: Db) {
       resource: string,
       refKey: string,
       rows: PreparedRow[],
+      track?: string,
     ) {
       const del = db
         .delete(odRecords)
@@ -166,7 +246,11 @@ export function createSyncStore(db: Db) {
         inserts.push(
           insertQuery(gen, office, resource, rows.slice(i, i + CHUNK)),
         );
-      await db.batch([del, ...inserts]);
+      await db.batch([
+        del,
+        ...inserts,
+        ...(track ? [markDone(gen, track, Number(refKey))] : []),
+      ]);
     },
 
     async recordPull(p: typeof odPulls.$inferInsert) {
@@ -179,7 +263,7 @@ export function createSyncStore(db: Db) {
     async publish(
       gen: number,
       m: Meta,
-      lease?: { jobId: number; workerId: string },
+      lease?: Lease,
     ): Promise<"published" | "stale"> {
       const args = sql`${gen}, ${m.complete},
         ${JSON.stringify(m.counts)}::jsonb, ${JSON.stringify(m.coverage)}::jsonb,
@@ -211,22 +295,27 @@ export function createSyncStore(db: Db) {
       return result;
     },
 
+    /** With a lease, only its holder may fail the pull: a new owner may be continuing it. */
     async fail(
       gen: number,
       error: string,
       findings: schema.SyncFinding[],
+      lease?: Lease,
     ): Promise<boolean> {
+      const call = sql`SELECT od_fail(${gen}, ${error}, ${JSON.stringify(findings)}::jsonb) AS r`;
       const r = await db.execute(
-        sql`SELECT od_fail(${gen}, ${error}, ${JSON.stringify(findings)}::jsonb) AS r`,
+        lease
+          ? sql`${call} FROM jobs WHERE id = ${lease.jobId} AND worker_id = ${lease.workerId} AND status = 'running'`
+          : call,
       );
-      return rowsOf<{ r: boolean }>(r)[0].r;
+      return rowsOf<{ r: boolean }>(r)[0]?.r ?? false;
     },
 
     /** Generations left building by a dead worker (one pull per office at a time). */
-    async failOrphans(office: string) {
+    async failOrphans(office: string, except: number | null = null) {
       const r = await db.execute(sql`
         SELECT od_fail(id, 'abandoned: worker stopped before completion', findings) AS r
-        FROM od_generations WHERE office = ${office} AND status = 'building'`);
+        FROM od_generations WHERE office = ${office} AND status = 'building' AND id IS DISTINCT FROM ${except}::int`);
       return rowsOf(r).length;
     },
 

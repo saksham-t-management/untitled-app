@@ -222,13 +222,13 @@ describe.skipIf(!hasDb)(
       );
       expect(
         jobs
-          .filter((j) => j.kind === "sync")
+          .filter((j) => j.kind === "pull")
           .map((j) => j.office)
           .sort(),
       ).toEqual(["buckhead-atlanta", "midtown-smile-center"]);
       expect(
         jobs
-          .filter((j) => j.kind === "sync")
+          .filter((j) => j.kind === "pull")
           .every((j) => (j.payload as { mode: string }).mode === "incremental"),
       ).toBe(true);
       expect(jobs.filter((j) => j.kind === "np").length).toBe(2);

@@ -229,19 +229,19 @@ describe("Retry-After parsing", () => {
 
 describe("pacing settings", () => {
   const p = (env: Record<string, string>) => parseSyncSettings(env);
-  it("defaults to 5 seconds and allows 1 only with confirmed permissions", () => {
-    expect(p({}).settings).toMatchObject({
-      odIntervalSec: 5,
-      officeConcurrency: 2,
+  it("defaults to 1 second, and to 5 without the extra permissions", () => {
+    expect(p({})).toMatchObject({
+      errors: [],
+      settings: { odIntervalSec: 1, officeConcurrency: 2 },
     });
-    const refused = p({ OD_REQUEST_INTERVAL_SECONDS: "1" });
+    const free = { OD_EXTRA_PERMISSIONS_CONFIRMED: "false" };
+    expect(p(free)).toMatchObject({
+      errors: [],
+      settings: { odIntervalSec: 5 },
+    });
+    const refused = p({ ...free, OD_REQUEST_INTERVAL_SECONDS: "1" });
     expect(refused.settings.odIntervalSec).toBe(5);
     expect(refused.errors.join()).toMatch(/OD_EXTRA_PERMISSIONS_CONFIRMED/);
-    const ok = p({
-      OD_REQUEST_INTERVAL_SECONDS: "1",
-      OD_EXTRA_PERMISSIONS_CONFIRMED: "true",
-    });
-    expect(ok).toMatchObject({ errors: [], settings: { odIntervalSec: 1 } });
     const fast = p({
       OD_REQUEST_INTERVAL_SECONDS: "0",
       OD_EXTRA_PERMISSIONS_CONFIRMED: "true",

@@ -15,7 +15,7 @@ export const SYNC_INT_SETTINGS = {
   odConcurrency: { env: "OD_CONCURRENCY", def: 4, min: 1, max: 4 },
   odIntervalSec: {
     env: "OD_REQUEST_INTERVAL_SECONDS",
-    def: 5,
+    def: 1,
     min: 0,
     max: 120,
   },
@@ -35,6 +35,7 @@ export const SYNC_INT_SETTINGS = {
     min: 1,
     max: 720,
   },
+  resumeHours: { env: "SYNC_RESUME_HOURS", def: 48, min: 1, max: 720 },
   overlapMin: { env: "SYNC_OVERLAP_MINUTES", def: 60, min: 0, max: 1440 },
   patientCap: { env: "SYNC_PATIENT_CAP", def: 100000, min: 1, max: 1000000 },
   paymentWindowDays: {
@@ -91,7 +92,7 @@ export type SyncSettings = { [K in keyof typeof SYNC_INT_SETTINGS]: number } & {
   readOnly: boolean;
   adjIncludeInactive: boolean;
   enabled: boolean;
-  /** The operator confirmed permissions beyond ApiReadAll (never inferred from a key). */
+  /** Permissions beyond ApiReadAll; on by default because every office key was verified to have them. */
   extraPermissions: boolean;
 };
 
@@ -139,7 +140,7 @@ export function parseSyncSettings(env: EnvMap): {
     !/^http:\/\/(localhost|127\.0\.0\.1)/.test(baseUrl)
   )
     errors.push("OD_BASE_URL must be an https URL.");
-  const extraPermissions = bool(env.OD_EXTRA_PERMISSIONS_CONFIRMED, false);
+  const extraPermissions = bool(env.OD_EXTRA_PERMISSIONS_CONFIRMED, true);
   // The Local API on this machine is not throttled; every other host is treated as remote.
   if (/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(baseUrl)) {
     if (!env.OD_REQUEST_INTERVAL_SECONDS?.trim()) out.odIntervalSec = 0;
@@ -147,11 +148,12 @@ export function parseSyncSettings(env: EnvMap): {
     const floor = extraPermissions
       ? REMOTE_INTERVAL_SEC.extraPermissions
       : REMOTE_INTERVAL_SEC.readAllOnly;
+    if (!env.OD_REQUEST_INTERVAL_SECONDS?.trim()) out.odIntervalSec = floor;
     if (out.odIntervalSec < floor) {
       errors.push(
         extraPermissions
           ? `OD_REQUEST_INTERVAL_SECONDS cannot be below ${floor} for the remote Open Dental API.`
-          : `OD_REQUEST_INTERVAL_SECONDS below ${floor} needs OD_EXTRA_PERMISSIONS_CONFIRMED=true (Open Dental permissions beyond ApiReadAll).`,
+          : `OD_REQUEST_INTERVAL_SECONDS below ${floor} needs OD_EXTRA_PERMISSIONS_CONFIRMED to be true (Open Dental permissions beyond ApiReadAll).`,
       );
       out.odIntervalSec = floor;
     }

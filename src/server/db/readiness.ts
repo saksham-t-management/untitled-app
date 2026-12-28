@@ -15,6 +15,7 @@ const TABLES: PgTable[] = [
   s.odViewCache,
   s.odRequestPace,
   s.odFilterRejections,
+  s.odProgress,
   s.odLedgerMonths,
   s.odLedgerDaily,
   s.odLedgerChecks,

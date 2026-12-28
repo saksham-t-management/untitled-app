@@ -32,6 +32,8 @@ const SYNC_PURPOSE: Record<string, string> = {
   SYNC_TICK_SECONDS: "In-process scheduler check interval",
   SYNC_INTERVAL_MINUTES: "Incremental pull cadence per office",
   SYNC_FULL_INTERVAL_HOURS: "Full rebuild cadence per office",
+  SYNC_RESUME_HOURS:
+    "An interrupted full rebuild younger than this continues where it stopped; an older one starts again",
   SYNC_OVERLAP_MINUTES: "Incremental overlap before previous pull start",
   SYNC_PATIENT_CAP: "Patient census cap",
   SYNC_PAYMENT_WINDOW_DAYS: "Recent payment-entry window (days)",
@@ -348,9 +350,9 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
   {
     name: "OD_EXTRA_PERMISSIONS_CONFIRMED",
     purpose:
-      "Operator confirmation that the Open Dental key has a permission beyond ApiReadAll; allows OD_REQUEST_INTERVAL_SECONDS below 5",
+      "The Open Dental keys have a permission beyond ApiReadAll, which allows one request per second. Set to false if a key only has ApiReadAll (one request per 5 seconds)",
     secret: false,
-    default: "false",
+    default: "true",
     validation: "true/false",
     feature: "Sync",
     afterChange: "Restart",

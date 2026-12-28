@@ -19,7 +19,7 @@ import {
   mustStop,
   safeMessage,
 } from "@/server/db/problem";
-import type { SyncStore } from "@/server/sync/store";
+import type { Progress, SyncStore } from "@/server/sync/store";
 
 export type EngineCtx = {
   office: string;
@@ -106,13 +106,45 @@ const num = (v: unknown) => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
-function makeRun(ctx: EngineCtx, gen: number) {
+function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
   const { client, store, office, settings } = ctx;
   const findings: SyncFinding[] = [];
   const failures: Array<{ resource: string; error: string }> = [];
   let verified = false;
   /** Resources actually retrieved in (or carried into) this generation. */
   const known = new Set<string>();
+
+  /**
+   * Run one step of a full pull, or take over its saved outcome when an
+   * earlier attempt finished it. `resource` is read again from the start if
+   * that attempt stopped partway. A step that is not `ok` is not saved.
+   */
+  async function step<T>(
+    name: string,
+    body: () => Promise<T>,
+    opts: { resource?: string; ok?: (r: T) => boolean } = {},
+  ): Promise<T> {
+    const saved = progress?.steps.get(name);
+    if (saved) {
+      findings.push(...saved.findings);
+      failures.push(...saved.failures);
+      for (const k of saved.known) known.add(k);
+      return saved.result as T;
+    }
+    if (progress && opts.resource)
+      await store.deleteResource(gen, opts.resource);
+    const before = { f: findings.length, x: failures.length };
+    const had = new Set(known);
+    const result = await body();
+    if (opts.ok?.(result) ?? true)
+      await store.saveStep(gen, name, {
+        result,
+        findings: findings.slice(before.f),
+        failures: failures.slice(before.x),
+        known: [...known].filter((k) => !had.has(k)),
+      });
+    return result;
+  }
 
   /** Sweep one paged resource into the generation; never hides a failed page. */
   async function sweep(
@@ -505,6 +537,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
         count: rows,
         detail: `The payment sweep that finds patients (entered since ${from}) ${gap}; procedure histories of patients known only from other payments may be missing until the next full rebuild. Displayed payments are not affected.`,
       });
+    return !error;
   }
 
   async function collectAll(path: string, params: Params, limit: number) {
@@ -538,16 +571,20 @@ function makeRun(ctx: EngineCtx, gen: number) {
     resources: readonly string[],
     code = "patient_history_dropped",
     inheritedFrom?: number,
+    /** Saves each completed patient under this name and skips those already saved. */
+    track?: string,
   ) {
     const failed: number[] = [];
+    const done = track ? progress?.done.get(track) : undefined;
+    if (done?.size) for (const r of resources) known.add(r);
     const fetchOne = async (p: number, limit?: number) => {
       const by = await fetchHistory(p, resources, limit);
-      await store.replacePatient(gen, office, p, by);
+      await store.replacePatient(gen, office, p, by, track);
       verified = true;
       for (const r of resources) known.add(r);
     };
     await pool(
-      patNums,
+      done ? patNums.filter((p) => !done.has(p)) : patNums,
       settings.odConcurrency,
       async (p) => {
         try {
@@ -599,10 +636,16 @@ function makeRun(ctx: EngineCtx, gen: number) {
     return { failedFirst: failed.length, dropped };
   }
 
-  async function paysplitsFor(payNums: number[], inheritedFrom?: number) {
+  async function paysplitsFor(
+    payNums: number[],
+    inheritedFrom?: number,
+    track?: string,
+  ) {
     const failedPays: number[] = [];
+    const done = track ? progress?.done.get(track) : undefined;
+    if (done?.size) known.add("paysplits");
     await pool(
-      payNums,
+      done ? payNums.filter((n) => !done.has(n)) : payNums,
       settings.odConcurrency,
       async (payNum) => {
         try {
@@ -618,6 +661,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
             "paysplits",
             String(payNum),
             prepareRows("paysplits", raw).rows,
+            track,
           );
         } catch (e) {
           if (mustStop(e)) throw e;
@@ -660,6 +704,8 @@ function makeRun(ctx: EngineCtx, gen: number) {
       targets,
       ["adjustments"],
       "adjustment_scan_dropped",
+      undefined,
+      "adjustments",
     );
     if (skipped.length)
       findings.push({
@@ -808,14 +854,17 @@ function makeRun(ctx: EngineCtx, gen: number) {
     const complete =
       !findings.some((f) => f.severity !== "info") && failures.length === 0;
     if (ctx.signal?.aborted) throw new OdError("cancelled", "cancelled");
-    return store.publish(
+    const status = await store.publish(
       gen,
       { complete, counts, coverage, failures, findings },
       ctx.lease,
     );
+    await store.clearProgress(gen).catch(() => undefined);
+    return status;
   }
 
   return {
+    step,
     sweep,
     filteredSweep,
     filterRejected,
@@ -862,7 +911,9 @@ async function guarded(
         severity: "fatal",
         detail: msg.slice(0, 500),
       });
-    await ctx.store.fail(gen, msg, run.findings).catch(() => false);
+    // A deliberate rejection would only repeat itself: the next pull starts fresh.
+    if (rejected) await ctx.store.clearProgress(gen).catch(() => undefined);
+    await ctx.store.fail(gen, msg, run.findings, ctx.lease).catch(() => false);
     return {
       status: rejected ? "rejected" : "failed",
       mode,
@@ -880,95 +931,168 @@ async function guarded(
   }
 }
 
+/**
+ * Full pull. An unfinished one is continued: finished steps and patients are
+ * not read again, and nothing is published until every step is complete.
+ */
 export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
   const { store, office, settings, tz } = ctx;
-  const now = (ctx.now ?? (() => new Date()))();
-  await store.failOrphans(office);
-  const { id: gen } = await store.begin(office, "full", null);
-  const run = makeRun(ctx, gen);
-  return guarded(ctx, "full", gen, run, async () => {
-    const statuses = new Map<number, string>();
-    const census = await run.sweep(
-      "patients",
-      OD_PATHS.patients,
-      {},
-      settings.patientCap,
-      (rows) => {
-        for (const r of rows) {
-          const p = num(r.PatNum);
-          if (p) statuses.set(p, String(r.PatStatus ?? ""));
-        }
-      },
+  const resumed = await store.resumeFull(office, settings.resumeHours);
+  await store.failOrphans(office, resumed);
+  const gen = resumed ?? (await store.begin(office, "full", null)).id;
+  const progress = resumed ? await store.progress(gen) : undefined;
+  if (progress)
+    ctx.log?.(
+      `[sync] office=${office} generation=${gen} mode=full continuing: ${progress.steps.size} steps and ${[...progress.done.values()].reduce((n, s) => n + s.size, 0)} lookups already done`,
     );
-    if (!census.ok)
-      throw new Error(`Patient census failed: ${census.error?.message}`);
+  const run = makeRun(ctx, gen, progress);
+  return guarded(ctx, "full", gen, run, async () => {
+    // Every attempt uses the first one's dates, so all steps cover the same window.
+    const now = new Date(
+      await run.step("start", async () =>
+        (ctx.now ?? (() => new Date()))().toISOString(),
+      ),
+    );
+    const pats = (rows: Record<string, unknown>[]) =>
+      rows.map((r) => num(r.PatNum)).filter((p) => p !== null);
+    const census = await run.step(
+      "patients",
+      async () => {
+        const list: Array<[number, string]> = [];
+        const r = await run.sweep(
+          "patients",
+          OD_PATHS.patients,
+          {},
+          settings.patientCap,
+          (rows) => {
+            for (const row of rows) {
+              const p = num(row.PatNum);
+              if (p) list.push([p, String(row.PatStatus ?? "")]);
+            }
+          },
+        );
+        if (!r.ok)
+          throw new Error(`Patient census failed: ${r.error?.message}`);
+        return { list, truncated: r.truncated };
+      },
+      { resource: "patients" },
+    );
+    const statuses = new Map(census.list);
 
-    const roster = new Set<number>();
-    const payNums: number[] = [];
-    const addPat = (rows: Record<string, unknown>[]) => {
-      for (const r of rows) {
-        const p = num(r.PatNum);
-        if (p) roster.add(p);
-      }
-    };
     const lookStart = odDate(daysAgo(now, settings.rosterLookbackDays), tz);
     const today = odDate(now, tz);
-    const apts = await run.sweep(
+    const ok = (r: { ok: boolean }) => r.ok;
+    const apts = await run.step(
       "appointments",
-      OD_PATHS.appointments,
-      {
-        dateStart: lookStart,
-        dateEnd: odDate(new Date(now.getTime() + 365 * 86400000), tz),
+      async () => {
+        const found = new Set<number>();
+        const r = await run.sweep(
+          "appointments",
+          OD_PATHS.appointments,
+          {
+            dateStart: lookStart,
+            dateEnd: odDate(new Date(now.getTime() + 365 * 86400000), tz),
+          },
+          settings.rosterCap,
+          (rows) => {
+            for (const p of pats(rows)) found.add(p);
+          },
+          { from: lookStart, to: null },
+        );
+        return { ok: r.ok, error: r.error?.message, pats: [...found] };
       },
-      settings.rosterCap,
-      addPat,
-      { from: lookStart, to: null },
+      { resource: "appointments", ok },
     );
     const payFrom = odFilterValue(
       CHANGE_FILTERS.payments,
       daysAgo(now, settings.paymentWindowDays),
       tz,
     );
-    ctx.log?.(
-      `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${payFrom}`,
-    );
     const censusIds = {
       ids: [...statuses.keys()].sort((a, b) => a - b),
       complete: !census.truncated,
     };
-    const pays = await run.filteredSweep(
+    const pays = await run.step(
       "payments",
-      payFrom,
-      settings.paymentCap,
-      (rows) => {
-        addPat(rows);
-        for (const r of rows) {
-          const n = num(r.PayNum);
-          if (n) payNums.push(n);
-        }
+      async () => {
+        ctx.log?.(
+          `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${payFrom}`,
+        );
+        const found = new Set<number>();
+        const payNums: number[] = [];
+        const r = await run.filteredSweep(
+          "payments",
+          payFrom,
+          settings.paymentCap,
+          (rows) => {
+            for (const p of pats(rows)) found.add(p);
+            for (const row of rows) {
+              const n = num(row.PayNum);
+              if (n) payNums.push(n);
+            }
+          },
+          { from: payFrom, to: today },
+          {
+            patients: censusIds,
+            onScan: (rows) => {
+              for (const p of pats(
+                rows.filter((x) => String(x.DateEntry ?? "") >= lookStart),
+              ))
+                found.add(p);
+            },
+          },
+        );
+        return {
+          ok: r.ok,
+          error: r.error?.message,
+          recovered: r.recovered,
+          pats: [...found],
+          payNums,
+        };
       },
-      { from: payFrom, to: today },
-      {
-        patients: censusIds,
-        onScan: (rows) =>
-          addPat(rows.filter((r) => String(r.DateEntry ?? "") >= lookStart)),
-      },
+      { resource: "payments", ok },
     );
     // A recovered read already saw every payment; a shorter window adds nobody.
-    if (pays.ok && !pays.recovered && lookStart < payFrom) {
-      ctx.log?.(
-        `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${lookStart} (roster only)`,
-      );
-      await run.paymentRoster(lookStart, today, settings.rosterCap, addPat);
-    }
+    const older =
+      pays.ok && !pays.recovered && lookStart < payFrom
+        ? await run.step(
+            "payment_roster",
+            async () => {
+              ctx.log?.(
+                `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${lookStart} (roster only)`,
+              );
+              const found = new Set<number>();
+              const done = await run.paymentRoster(
+                lookStart,
+                today,
+                settings.rosterCap,
+                (rows) => {
+                  for (const p of pats(rows)) found.add(p);
+                },
+              );
+              return { ok: done, pats: [...found] };
+            },
+            { ok },
+          )
+        : null;
     const claimFrom = odDateTime(daysAgo(now, settings.rosterLookbackDays), tz);
-    const claims = await run.filteredSweep(
+    const claims = await run.step(
       "claims",
-      claimFrom,
-      settings.rosterCap,
-      addPat,
-      { from: claimFrom.slice(0, 10), to: today },
-      { patients: censusIds },
+      async () => {
+        const found = new Set<number>();
+        const r = await run.filteredSweep(
+          "claims",
+          claimFrom,
+          settings.rosterCap,
+          (rows) => {
+            for (const p of pats(rows)) found.add(p);
+          },
+          { from: claimFrom.slice(0, 10), to: today },
+          { patients: censusIds },
+        );
+        return { ok: r.ok, error: r.error?.message, pats: [...found] };
+      },
+      { resource: "claims", ok },
     );
     for (const [name, r] of [
       ["appointments", apts],
@@ -976,60 +1100,76 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
       ["claims", claims],
     ] as const)
       if (!r.ok)
-        throw new Error(
-          `Finance roster sweep failed (${name}): ${r.error?.message}`,
-        );
+        throw new Error(`Finance roster sweep failed (${name}): ${r.error}`);
 
-    const patients = [...roster].sort((a, b) => a - b);
-    const hist = await run.patientHistories(patients, [
-      "procedurelogs",
-      "claimprocs",
-    ]);
+    const patients = [
+      ...new Set([
+        ...apts.pats,
+        ...pays.pats,
+        ...(older?.pats ?? []),
+        ...claims.pats,
+      ]),
+    ].sort((a, b) => a - b);
+    const hist = await run.patientHistories(
+      patients,
+      ["procedurelogs", "claimprocs"],
+      undefined,
+      undefined,
+      "history",
+    );
     const adj = await run.adjustmentCensus(statuses, census.truncated);
-    await run.paysplitsFor(payNums);
+    await run.paysplitsFor(pays.payNums, undefined, "paysplits");
 
     for (const res of GLOBAL_RESOURCES) {
-      const r = await run.sweep(res, `/${res}`, {}, settings.resourceCap);
+      const r = await run.step(
+        `resource:${res}`,
+        async () => {
+          const x = await run.sweep(res, `/${res}`, {}, settings.resourceCap);
+          return { ok: x.ok, kind: x.error?.kind, error: x.error?.message };
+        },
+        { resource: res, ok },
+      );
       if (!r.ok) {
         if (CRITICAL_GLOBALS.has(res))
-          throw new Error(
-            `Required resource ${res} failed: ${r.error?.message}`,
-          );
+          throw new Error(`Required resource ${res} failed: ${r.error}`);
         run.findings.push({
           code: "resource_failed",
           severity: "gap",
           resource: res,
-          detail: `${res} could not be retrieved (${r.error?.kind}); this is a failure, not an empty table.`,
+          detail: `${res} could not be retrieved (${r.kind}); this is a failure, not an empty table.`,
         });
       }
     }
 
-    const sample = patients.slice(0, settings.samplePatients);
-    let sampleFails = 0;
-    for (const p of sample) {
-      for (const [res, path, params] of [
-        ["documents", OD_PATHS.documents, { PatNum: p }],
-        ["patientnotes", OD_PATHS.patientnote(p), {}],
-        ["sheets", OD_PATHS.sheets, { PatNum: p }],
-      ] as const) {
-        try {
-          const raw =
-            res === "patientnotes"
-              ? await ctx.client.list(path)
-              : await run.collectAll(path, params, 100);
-          await store.write(gen, office, res, prepareRows(res, raw).rows);
-          run.known.add(res);
-        } catch (e) {
-          if (mustStop(e)) throw e;
-          if ((e as OdError).kind !== "not_found") sampleFails++;
+    await run.step("sample", async () => {
+      const sample = patients.slice(0, settings.samplePatients);
+      let sampleFails = 0;
+      for (const p of sample) {
+        for (const [res, path, params] of [
+          ["documents", OD_PATHS.documents, { PatNum: p }],
+          ["patientnotes", OD_PATHS.patientnote(p), {}],
+          ["sheets", OD_PATHS.sheets, { PatNum: p }],
+        ] as const) {
+          try {
+            const raw =
+              res === "patientnotes"
+                ? await ctx.client.list(path)
+                : await run.collectAll(path, params, 100);
+            await store.write(gen, office, res, prepareRows(res, raw).rows);
+            run.known.add(res);
+          } catch (e) {
+            if (mustStop(e)) throw e;
+            if ((e as OdError).kind !== "not_found") sampleFails++;
+          }
         }
       }
-    }
-    run.findings.push({
-      code: "document_sample",
-      severity: sampleFails ? "gap" : "info",
-      count: sample.length,
-      detail: `Documents, patient notes and sheets sampled for ${sample.length} patients (${sampleFails} lookups failed).`,
+      run.findings.push({
+        code: "document_sample",
+        severity: sampleFails ? "gap" : "info",
+        count: sample.length,
+        detail: `Documents, patient notes and sheets sampled for ${sample.length} patients (${sampleFails} lookups failed).`,
+      });
+      return sampleFails;
     });
 
     const lookupDrops = await run.repairAndCheck();
@@ -1208,8 +1348,15 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
       count: patients.length,
       detail: `Changes since ${sinceStr} (${settings.overlapMin} min overlap). Patient demographics refresh with full rebuilds only.`,
     });
-    const dropped = new Set([...hist.dropped, ...retriedDrops, ...lookupDrops]);
-    run.enforceDropPolicy(dropped.size, attempted + inheritedLookups.length);
+    // The live snapshot was accepted with these missing (patients deleted in Open
+    // Dental stay missing); against a few changed patients they would always reject.
+    const accepted = new Set(inheritedLookups);
+    const dropped = new Set([
+      ...hist.dropped,
+      ...retriedDrops,
+      ...lookupDrops.filter((p) => !accepted.has(p)),
+    ]);
+    run.enforceDropPolicy(dropped.size, attempted);
     return run.finish();
   });
 }

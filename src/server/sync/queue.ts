@@ -22,7 +22,14 @@ const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 
 export const PRIORITY = { office: 0, overview: 10, scheduled: 100 } as const;
+/**
+ * Pulls that continue where they stopped. Workers of earlier versions only look
+ * for 'sync' jobs, so one still running cannot take a pull and start it over.
+ */
+const KIND = "pull";
 const LOCK_KEY = 727201;
+/** Interruptions one job may survive; stops a pull that itself kills the worker. */
+const MAX_INTERRUPTIONS = 50;
 
 export function createQueue(db: Db) {
   return {
@@ -39,7 +46,7 @@ export function createQueue(db: Db) {
     ) {
       const r = await db.execute(sql`
         INSERT INTO jobs (kind, office, dedupe_key, status, payload, priority, max_attempts, run_after)
-        VALUES ('sync', ${office}, ${`sync:${office}`}, 'queued',
+        VALUES (${KIND}, ${office}, ${`sync:${office}`}, 'queued',
           ${JSON.stringify({ mode, reason })}::jsonb, ${priority}, ${maxAttempts}, now())
         ON CONFLICT (dedupe_key) WHERE status IN ('queued', 'running') DO UPDATE SET
           priority = LEAST(jobs.priority, EXCLUDED.priority),
@@ -50,12 +57,13 @@ export function createQueue(db: Db) {
       return rowsOf<{ id: number; status: string; inserted: boolean }>(r)[0];
     },
 
-    /** Mark exhausted abandoned jobs failed. */
+    /** Mark jobs failed that were interrupted again and again. */
     async recover() {
       const r = await db.execute(sql`
         UPDATE jobs SET status = 'failed', finished_at = now(),
-          error = coalesce(error, '') || ' abandoned: lease expired after final attempt'
-        WHERE kind = 'sync' AND status = 'running' AND lease_until <= now() AND attempts >= max_attempts
+          error = coalesce(error, '') || ' abandoned: interrupted too many times'
+        WHERE kind = ${KIND} AND status = 'running' AND lease_until <= now()
+          AND COALESCE((payload->>'interruptions')::int, 0) >= ${MAX_INTERRUPTIONS}
         RETURNING id`);
       return rowsOf(r).length;
     },
@@ -63,7 +71,8 @@ export function createQueue(db: Db) {
     /**
      * Atomically claim the next job, highest priority first, then FIFO, while
      * fewer than `limit` syncs hold a live lease across all workers. The dedupe
-     * index keeps one active job per office; expired leases are reclaimed.
+     * index keeps one active job per office. An expired lease means the worker
+     * stopped, not that the pull failed: it is reclaimed without using an attempt.
      * The lock is its own statement so the count is read after the previous
      * claimer committed.
      */
@@ -77,14 +86,17 @@ export function createQueue(db: Db) {
         db.execute(sql`
         WITH cand AS (
           SELECT id FROM jobs
-          WHERE kind = 'sync' AND attempts < max_attempts AND (
-            (status = 'queued' AND run_after <= clock_timestamp())
+          WHERE kind = ${KIND} AND (
+            (status = 'queued' AND attempts < max_attempts AND run_after <= clock_timestamp())
             OR (status = 'running' AND lease_until <= clock_timestamp()))
           ORDER BY priority, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        UPDATE jobs SET status = 'running', worker_id = ${workerId}, attempts = attempts + 1,
+        UPDATE jobs SET status = 'running', worker_id = ${workerId},
+          attempts = attempts + CASE WHEN status = 'queued' THEN 1 ELSE 0 END,
+          payload = CASE WHEN status = 'queued' THEN payload ELSE jsonb_set(payload, '{interruptions}',
+            to_jsonb(COALESCE((payload->>'interruptions')::int, 0) + 1)) END,
           lease_until = clock_timestamp() + make_interval(secs => ${leaseSec}), started_at = clock_timestamp()
         WHERE id IN (SELECT id FROM cand)
-          AND (SELECT count(*) FROM jobs b WHERE b.kind = 'sync' AND b.status = 'running'
+          AND (SELECT count(*) FROM jobs b WHERE b.kind = ${KIND} AND b.status = 'running'
             AND b.lease_until > clock_timestamp()) < ${limit}
         RETURNING *`),
       ] as never)) as unknown[];
@@ -140,13 +152,13 @@ export function createQueue(db: Db) {
     async active(): Promise<Array<JobRow & { position: number }>> {
       const r = await db.execute(sql`
         SELECT *, row_number() OVER (ORDER BY (status = 'running') DESC, priority, run_after, id)::int AS position
-        FROM jobs WHERE kind = 'sync' AND status IN ('queued', 'running')`);
+        FROM jobs WHERE kind = ${KIND} AND status IN ('queued', 'running')`);
       return rowsOf<JobRow & { position: number }>(r);
     },
 
     async lastFinished(office: string): Promise<JobRow | null> {
       const r = await db.execute(sql`
-        SELECT * FROM jobs WHERE kind = 'sync' AND office = ${office} AND status IN ('done', 'failed')
+        SELECT * FROM jobs WHERE kind = ${KIND} AND office = ${office} AND status IN ('done', 'failed')
         ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1`);
       return rowsOf<JobRow>(r)[0] ?? null;
     },
