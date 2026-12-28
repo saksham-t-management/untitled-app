@@ -165,6 +165,29 @@ describe("retries, timeouts, cancellation", () => {
     await expect(mk(f.fetch).list("/x")).rejects.toBeInstanceOf(OdError);
     expect(calls).toBe(1);
   });
+  it("retries Open Dental's generic internal-error 400, which stays a bad_request when it persists", async () => {
+    const generic = () =>
+      Response.json(
+        "An unexpected error occurred while processing your request.",
+        { status: 400 },
+      );
+    let calls = 0;
+    const once = fakeOd({
+      tenants: { [AUTH_A]: { providers: [{ ProvNum: 1 }] } },
+      fail: () => (calls++ < 1 ? generic() : undefined),
+    });
+    expect(await mk(once.fetch).list("/providers")).toHaveLength(1);
+    expect(calls).toBe(2);
+    let n = 0;
+    const always = fakeOd({
+      tenants: { [AUTH_A]: {} },
+      fail: () => (n++, generic()),
+    });
+    await expect(
+      mk(always.fetch, "a", { retries: 2 }).list("/x"),
+    ).rejects.toMatchObject({ kind: "bad_request" });
+    expect(n).toBe(3);
+  });
   it("times out", async () => {
     const f = fakeOd({ tenants: { [AUTH_A]: { providers: [] } }, delayMs: 50 });
     await expect(

@@ -37,6 +37,8 @@ export class OdError extends Error {
   /** Error text returned by Open Dental (clipped), without method or path. */
   detail = "";
   retryAfterMs: number | null = null;
+  /** A 400 that is Open Dental's generic internal error, not a refused request. */
+  transient = false;
   constructor(
     kind: OdErrorKind,
     message: string,
@@ -52,13 +54,12 @@ export class OdError extends Error {
     this.rowsFetched = rowsFetched;
   }
   get retryable() {
-    return [
-      "timeout",
-      "network",
-      "server",
-      "rate_limited",
-      "empty_body",
-    ].includes(this.kind);
+    return (
+      this.transient ||
+      ["timeout", "network", "server", "rate_limited", "empty_body"].includes(
+        this.kind,
+      )
+    );
   }
 }
 
@@ -395,6 +396,11 @@ export class OdClient {
         s,
       );
       err.detail = snippet;
+      err.transient =
+        kind === "bad_request" &&
+        /unexpected error occurred while processing your request/i.test(
+          snippet,
+        );
       if (kind === "rate_limited")
         err.retryAfterMs = parseRetryAfter(
           res.headers.get("retry-after"),
