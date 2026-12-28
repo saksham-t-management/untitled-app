@@ -5,9 +5,11 @@
  * hit is a truncated (failed) refresh, never a silently short month.
  */
 import { and, eq, sql } from "drizzle-orm";
+import { DEFAULT_TZ, practiceToday } from "@/lib/dates";
 import type { ReportSettings } from "@/lib/reportSettings";
 import { addDays, type Range } from "@/lib/reports/ranges";
 import type { CheckDay, LedgerDay } from "@/lib/reports/provider";
+import { mustStop } from "@/server/db/problem";
 import {
   odLedgerChecks,
   odLedgerDaily,
@@ -215,14 +217,15 @@ export async function fetchLedgerMonth(
   return { days: [...days.values()], checks: checkDays, splits: stats.splits };
 }
 
-/** Atomically replace a month's rows and mark it fetched. */
+/** Atomically replace a month's rows; `fetchedAt` is when its reads began. */
 export async function storeLedgerMonth(
   db: Db,
   office: string,
   m: string,
   data: { days: LedgerDay[]; checks: CheckDay[] },
+  fetchedAt = new Date(),
 ) {
-  const now = new Date();
+  const now = fetchedAt;
   const ops = [
     db
       .delete(odLedgerDaily)
@@ -289,8 +292,8 @@ export async function markLedgerFailure(
   m: string,
   status: "failed" | "truncated",
   error: string,
+  now = new Date(),
 ) {
-  const now = new Date();
   await db
     .insert(odLedgerMonths)
     .values({
@@ -378,16 +381,84 @@ export type LedgerCoverage =
       sourceAt: string;
       warnings: string[];
       range: { from: string; to: string };
+      /** Whether the stored months are recent enough for the range. */
+      freshness: Freshness;
     }
   | { covered: false; reason: string };
 
-/** The ledger covers a range only when every month in it has a complete fetch. */
+/**
+ * How far a source reaches into a range, by the practice date it was read:
+ * current = read on or after the last day; partial = some later days are
+ * missing; stale = read before the range began, so nothing in it is known.
+ */
+export type Freshness = {
+  state: "current" | "partial" | "stale";
+  /** Practice date the oldest needed source was read. */
+  sourceDay: string;
+  reason: string | null;
+};
+
+const stampIn = (at: string | Date, tz: string) =>
+  `${practiceToday(new Date(at), tz)} ${new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(at))}`;
+
+/** Freshness of sources that each hold the part of the range up to `last`. */
+export function sourceFreshness(
+  sources: Array<{ at: string | Date; first: string; last: string }>,
+  range: { from: string; to: string },
+  today: string,
+  tz: string,
+  what: string,
+): Freshness {
+  const xs = sources
+    .map((s) => ({
+      ...s,
+      day: practiceToday(new Date(s.at), tz),
+      from: s.first > range.from ? s.first : range.from,
+      to: s.last < range.to ? s.last : range.to,
+    }))
+    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+  const sourceDay = xs[0].day;
+  const behind = xs.filter((x) => x.day < x.to);
+  if (xs.every((x) => x.day < x.from))
+    return {
+      state: "stale",
+      sourceDay,
+      reason: `Stale data: ${what} was last read ${stampIn(xs[xs.length - 1].at, tz)} practice time, before ${range.from}.`,
+    };
+  if (behind.length)
+    return {
+      state: "partial",
+      sourceDay,
+      reason: `Stale data: ${what} was last read ${stampIn(behind[0].at, tz)} practice time; activity after that, through ${behind[0].to}, is not included.`,
+    };
+  // A finished day read while it was still open may miss its last entries.
+  const open = xs.find((x) => x.day === x.to && x.to < today);
+  if (open)
+    return {
+      state: "partial",
+      sourceDay,
+      reason: `${what[0].toUpperCase()}${what.slice(1)} was last read ${stampIn(open.at, tz)} practice time, before ${open.to} ended; later entries that day are not included.`,
+    };
+  return { state: "current", sourceDay, reason: null };
+}
+
+/**
+ * The ledger covers a range only when every month in it has a complete fetch.
+ * Coverage says the months are stored; `freshness` says whether they are recent
+ * enough, in practice time.
+ */
 export async function ledgerCoverage(
   db: Db,
   office: string,
   range: Range,
   today: string,
   s: ReportSettings,
+  tz = DEFAULT_TZ,
 ): Promise<LedgerCoverage> {
   if (!s.ledgerEnabled)
     return {
@@ -429,7 +500,18 @@ export async function ledgerCoverage(
   const sourceAt = need
     .map((m) => new Date(rows.get(m)?.fetched_at as string).toISOString())
     .sort()[0];
-  return { covered: true, sourceAt, warnings, range: { from: range.from, to } };
+  const effective = { from: range.from, to };
+  const freshness = sourceFreshness(
+    need.map((m) => ({
+      at: rows.get(m)?.fetched_at as string,
+      ...monthBounds(m),
+    })),
+    effective,
+    today,
+    tz,
+    "the ledger",
+  );
+  return { covered: true, sourceAt, warnings, range: effective, freshness };
 }
 
 export async function readLedger(
@@ -469,7 +551,7 @@ export async function refreshLedger(
   today: string,
   now: Date,
   s: ReportSettings,
-  opts: { force?: boolean; months?: string[] } = {},
+  opts: { force?: boolean; months?: string[]; clock?: () => Date } = {},
 ) {
   const keep = new Set(retainedMonths(today, s.ledgerRetainYears));
   const requested = (opts.months ?? []).filter((m) => keep.has(m));
@@ -482,20 +564,23 @@ export async function refreshLedger(
     refreshed: [] as string[],
     failed: [] as Array<{ month: string; error: string }>,
   };
+  const clock = opts.clock ?? (() => new Date());
   for (const m of months) {
+    const startedAt = clock();
     try {
       const data = await fetchLedgerMonth(client, m, today, s.ledgerMaxPages);
-      await storeLedgerMonth(db, office, m, data);
+      await storeLedgerMonth(db, office, m, data, startedAt);
       result.refreshed.push(m);
     } catch (e) {
       const err = e as Error;
-      if (err instanceof OdError && err.kind === "cancelled") throw err;
+      if (mustStop(e)) throw e;
       await markLedgerFailure(
         db,
         office,
         m,
         err instanceof TruncatedError ? "truncated" : "failed",
         err.message,
+        startedAt,
       );
       result.failed.push({ month: m, error: err.message });
       // A refusal applies to every month: stop instead of repeating it.

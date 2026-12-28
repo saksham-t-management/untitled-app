@@ -6,6 +6,7 @@
 import { sql } from "drizzle-orm";
 import { round2 } from "@/lib/reports/normalize";
 import { validateAgingRow } from "@/server/reports/validate";
+import { mustStop } from "@/server/db/problem";
 import { odArAging, odArTrend } from "@/server/db/schema";
 import type { OdClient } from "@/server/od/client";
 import type { Db } from "@/server/sync/store";
@@ -175,8 +176,8 @@ export async function refreshAr(
     ] as never);
     return { status: "refreshed" };
   } catch (e) {
+    if (mustStop(e)) throw e;
     const msg = (e as Error).message.slice(0, 500);
-    if ((e as { kind?: string }).kind === "cancelled") throw e;
     await db
       .insert(odArAging)
       .values({ office, lastAttemptAt: now, lastError: msg, lastErrorAt: now })

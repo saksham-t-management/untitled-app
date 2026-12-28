@@ -12,10 +12,11 @@ import { type Mailer, smtpMailer } from "@/server/stage4/mail";
 import { createSyncStore, type Db } from "@/server/sync/store";
 
 export const TZ = "America/New_York";
-export const sync = parseSyncSettings({
-  OD_RETRIES: "0",
-  OD_TIMEOUT_MS: "5000",
-}).settings;
+export const sync = {
+  ...parseSyncSettings({ OD_RETRIES: "0", OD_TIMEOUT_MS: "5000" }).settings,
+  // Pacing has its own fake-clock tests.
+  odIntervalSec: 0,
+};
 export const rs = parseReportSettings({}).settings;
 
 export const office = (

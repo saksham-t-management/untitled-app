@@ -26,6 +26,19 @@ export const CHANGE_FILTERS = {
   payments: "DateEntry",
 } as const;
 
+/**
+ * Globally swept resources that can be read again without their filter. All
+ * three forms are documented: unfiltered paging needs Open Dental 23.3.11
+ * (the version that also added claims SecDateTEdit and made PatNum optional
+ * for claims and payments); older versions need one PatNum request per
+ * patient. `cutoffField` is compared here instead of by Open Dental.
+ */
+export const FILTER_RECOVERY = {
+  claims: { filter: "SecDateTEdit", cutoffField: "SecDateTEdit" },
+  payments: { filter: "DateEntry", cutoffField: "DateEntry" },
+} as const;
+export type RecoverableResource = keyof typeof FILTER_RECOVERY;
+
 /** Filters Open Dental accepts only as "yyyy-MM-dd"; a time part is a 400. */
 export const DATE_ONLY_FILTERS: ReadonlySet<string> = new Set(["DateEntry"]);
 

@@ -2,14 +2,23 @@ import { prepareRows } from "@/lib/resources";
 import type { SyncSettings } from "@/lib/syncSettings";
 import type { SyncFinding } from "@/server/db/schema";
 import { OdError, type OdClient, type Params } from "@/server/od/client";
+import { badRequestCause } from "@/server/od/badRequest";
 import {
   CHANGE_FILTERS,
   CRITICAL_GLOBALS,
   DATE_ONLY_FILTERS,
+  FILTER_RECOVERY,
   GLOBAL_RESOURCES,
   OD_PATHS,
   PATIENT_HISTORY,
+  type RecoverableResource,
 } from "@/server/od/endpoints";
+import {
+  type DatabaseProblem,
+  databaseProblem,
+  mustStop,
+  safeMessage,
+} from "@/server/db/problem";
 import type { SyncStore } from "@/server/sync/store";
 
 export type EngineCtx = {
@@ -21,6 +30,8 @@ export type EngineCtx = {
   now?: () => Date;
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
+  /** Job lease that must still be held to publish. */
+  lease?: { jobId: number; workerId: string };
   /** Sanitized diagnostics only: office, endpoint, filter and attempt ids. */
   log?: (msg: string) => void;
 };
@@ -32,6 +43,8 @@ export type SyncResult = {
   findings: SyncFinding[];
   error?: string;
   needsFull?: boolean;
+  /** The database failed, not Open Dental or this office. */
+  database?: DatabaseProblem;
   verified: boolean;
 };
 
@@ -69,13 +82,19 @@ async function pool<T>(
   signal?: AbortSignal,
 ) {
   let i = 0;
+  let stopped = false;
   const workers = Array.from(
     { length: Math.min(n, items.length) },
     async () => {
-      while (i < items.length) {
+      while (i < items.length && !stopped) {
         if (signal?.aborted) throw new OdError("cancelled", "cancelled");
         const x = items[i++];
-        await fn(x);
+        try {
+          await fn(x);
+        } catch (e) {
+          stopped = true;
+          throw e;
+        }
       }
     },
   );
@@ -103,6 +122,12 @@ function makeRun(ctx: EngineCtx, gen: number) {
     cap: number,
     onRows?: (rows: Record<string, unknown>[]) => void,
     window?: { from: string | null; to: string | null },
+    opts: {
+      /** Rows to store; the others were only scanned. */
+      keep?: (row: Record<string, unknown>) => boolean;
+      /** Leave a 400 to the caller instead of recording a failed pull. */
+      deferBadRequest?: boolean;
+    } = {},
   ): Promise<{
     ok: boolean;
     truncated: boolean;
@@ -141,16 +166,19 @@ function makeRun(ctx: EngineCtx, gen: number) {
           return { ok: true, truncated: n.value.truncated, rows };
         }
         pages++;
-        const prepared = prepareRows(resource, n.value);
+        const kept = opts.keep ? n.value.filter(opts.keep) : n.value;
+        const prepared = prepareRows(resource, kept);
         await store.write(gen, office, resource, prepared.rows);
-        rows += n.value.length;
-        onRows?.(n.value);
+        rows += kept.length;
+        onRows?.(kept);
       }
     } catch (e) {
+      if (mustStop(e)) throw e;
       const err =
         e instanceof OdError ? e : new OdError("network", (e as Error).message);
-      if (err.kind === "cancelled") throw err;
       if (pages > 0 || err.kind !== "refused") verified = verified || pages > 0;
+      if (opts.deferBadRequest && err.kind === "bad_request")
+        return { ok: false, truncated: false, rows, error: err };
       await store.recordPull({
         generationId: gen,
         office,
@@ -166,6 +194,317 @@ function makeRun(ctx: EngineCtx, gen: number) {
       failures.push({ resource, error: err.message.slice(0, 300) });
       return { ok: false, truncated: false, rows, error: err };
     }
+  }
+
+  async function recordFailed(
+    resource: string,
+    err: OdError,
+    window?: { from: string | null; to: string | null },
+  ) {
+    await store.recordPull({
+      generationId: gen,
+      office,
+      resource,
+      status: "failed",
+      rows: 0,
+      pages: 0,
+      rangeFrom: window?.from ?? null,
+      rangeTo: window?.to ?? null,
+      startedAt: new Date(),
+      error: err.message.slice(0, 500),
+    });
+    failures.push({ resource, error: err.message.slice(0, 300) });
+  }
+
+  /**
+   * Whether a 400 means this office's Open Dental does not take the filter.
+   * An unexplained 400 is checked once without the filter: if that works, the
+   * filter was the only difference.
+   */
+  async function filterRejected(
+    path: string,
+    filter: string,
+    err: OdError,
+  ): Promise<{ mode: "unfiltered" | "patient" | null } | null> {
+    // An accepted first page proves the filter works.
+    if (err.kind !== "bad_request" || err.pagesFetched > 0) return null;
+    const cause = badRequestCause(err.detail, filter);
+    if (cause === "filter") return { mode: null };
+    if (cause === "patient_required") return { mode: "patient" };
+    if (cause !== "other") return null;
+    try {
+      await client.list(path, { Limit: 1, Offset: 0 });
+      return { mode: "unfiltered" };
+    } catch (e) {
+      const probe = e as OdError;
+      if (mustStop(e)) throw e;
+      return probe.kind === "bad_request" &&
+        badRequestCause(probe.detail, filter) === "patient_required"
+        ? { mode: "patient" }
+        : null;
+    }
+  }
+
+  /**
+   * Sweep a globally filtered resource, or re-read it without the filter when
+   * this office rejected it. The result covers the same records as the filter
+   * would; anything less throws, so the previous snapshot stays live.
+   * `patients` (the complete census) allows the per-patient form.
+   */
+  async function filteredSweep(
+    resource: RecoverableResource,
+    value: string,
+    cap: number,
+    onRows: (rows: Record<string, unknown>[]) => void,
+    window: { from: string | null; to: string | null },
+    opts: {
+      patients?: { ids: number[]; complete: boolean };
+      /** Sees every row read during recovery, before the cutoff is applied. */
+      onScan?: (rows: Record<string, unknown>[]) => void;
+      escalate?: boolean;
+    },
+  ): Promise<{
+    ok: boolean;
+    truncated: boolean;
+    rows: number;
+    recovered: boolean;
+    error?: OdError;
+  }> {
+    const { filter, cutoffField } = FILTER_RECOVERY[resource];
+    const path = `/${resource}`;
+    let rejection = await store.filterRejection(
+      office,
+      resource,
+      filter,
+      settings.filterRetryHours,
+    );
+    if (!rejection) {
+      const r = await sweep(
+        resource,
+        path,
+        { [filter]: value },
+        cap,
+        onRows,
+        window,
+        { deferBadRequest: true },
+      );
+      if (r.ok || r.error?.kind !== "bad_request")
+        return { ...r, recovered: false };
+      const rejected = await filterRejected(path, filter, r.error);
+      if (!rejected) {
+        await recordFailed(resource, r.error, window);
+        return { ...r, recovered: false };
+      }
+      await store.rejectFilter(office, resource, filter, rejected.mode, true);
+      ctx.log?.(
+        `[sync] office=${office} generation=${gen} GET ${path} rejected filter ${filter}; it will not be sent again for ${settings.filterRetryHours} h`,
+      );
+      if (opts.escalate) {
+        await recordFailed(resource, r.error, window);
+        needFull(resource, filter);
+        return { ...r, recovered: false };
+      }
+      rejection = rejected;
+    }
+    if (rejection.mode === "patient" && opts.escalate) {
+      needFull(resource, filter);
+      return {
+        ok: false,
+        truncated: false,
+        rows: 0,
+        recovered: false,
+        error: new OdError(
+          "bad_request",
+          `${resource} changes need ${filter}, which this office's Open Dental rejects`,
+        ),
+      };
+    }
+    const limitation = (why: string) =>
+      new Rejected(
+        `${resource} could not be read completely without the rejected ${filter} filter: ${why} The previous snapshot stays live.`,
+      );
+    // Same format on both sides, so text order is date order.
+    const keep = (row: Record<string, unknown>) => {
+      const v = String(row[cutoffField] ?? "").replace("T", " ");
+      // Older versions omit the claim edit time: keep the claim rather than guess.
+      if (!v && resource === "claims") return true;
+      if (!/^\d{4}-\d{2}-\d{2}/.test(v))
+        throw new OdError(
+          "malformed",
+          `${resource} row without ${cutoffField}`,
+        );
+      return v.slice(0, value.length) >= value;
+    };
+    const scan = (row: Record<string, unknown>) => {
+      opts.onScan?.([row]);
+      return keep(row);
+    };
+    const done = async (mode: "unfiltered" | "patient", rows: number) => {
+      await store.rejectFilter(office, resource, filter, mode, false);
+      findings.push({
+        code: "filter_recovered",
+        severity: "info",
+        resource,
+        count: rows,
+        detail: `This office's Open Dental rejected the ${filter} filter, so ${resource} were read ${mode === "patient" ? "patient by patient" : "without it"} and limited to ${value} or later here.`,
+      });
+      return { ok: true, truncated: false, rows, recovered: true };
+    };
+    if (rejection.mode !== "patient") {
+      const r = await sweep(
+        resource,
+        path,
+        {},
+        settings.recoveryCap,
+        onRows,
+        window,
+        { keep: scan, deferBadRequest: true },
+      );
+      if (r.ok && r.truncated)
+        throw limitation(
+          `the cap of ${settings.recoveryCap} rows was reached (SYNC_RECOVERY_CAP).`,
+        );
+      if (r.ok) return done("unfiltered", r.rows);
+      const cause = r.error ? badRequestCause(r.error.detail, filter) : "other";
+      if (
+        r.error?.kind !== "bad_request" ||
+        !["patient_required", "other"].includes(cause)
+      ) {
+        if (r.error?.kind === "bad_request")
+          await recordFailed(resource, r.error, window);
+        return { ...r, recovered: false };
+      }
+      if (opts.escalate) {
+        await store.rejectFilter(office, resource, filter, "patient", false);
+        needFull(resource, filter);
+        return { ...r, recovered: false };
+      }
+    }
+    if (!opts.patients?.complete)
+      throw limitation(
+        "one request per patient is needed, but the patient list stopped at its cap (SYNC_PATIENT_CAP).",
+      );
+    const ids = opts.patients.ids;
+    const startedAt = new Date();
+    let rows = 0;
+    const read = async (p: number) => {
+      const kept = (await collectAll(path, { PatNum: p }, 100)).filter(scan);
+      await store.write(
+        gen,
+        office,
+        resource,
+        prepareRows(resource, kept).rows,
+      );
+      verified = true;
+      rows += kept.length;
+      onRows(kept);
+    };
+    const failed: number[] = [];
+    await pool(
+      ids,
+      settings.odConcurrency,
+      async (p) => {
+        try {
+          await read(p);
+        } catch (e) {
+          if (mustStop(e)) throw e;
+          const err = e as OdError;
+          // These answers would be the same for every patient.
+          if (["refused", "bad_request"].includes(err.kind)) throw e;
+          failed.push(p);
+        }
+      },
+      ctx.signal,
+    );
+    if (failed.length) {
+      await (ctx.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(
+        settings.retryDelaySec * 1000,
+      );
+      for (const p of failed)
+        try {
+          await read(p);
+        } catch (e) {
+          if (mustStop(e)) throw e;
+          throw new Error(
+            `${resource} could not be read completely patient by patient without the rejected ${filter} filter: ${(e as Error).message}`,
+          );
+        }
+    }
+    known.add(resource);
+    await store.recordPull({
+      generationId: gen,
+      office,
+      resource,
+      status: "ok",
+      rows,
+      pages: ids.length,
+      rangeFrom: window.from,
+      rangeTo: window.to,
+      startedAt,
+    });
+    return done("patient", rows);
+  }
+
+  function needFull(resource: string, filter: string) {
+    findings.push({
+      code: "unsupported_change_filter",
+      severity: "fatal",
+      resource,
+      detail: `${resource} rejected the ${filter} filter; a full rebuild is required.`,
+    });
+  }
+
+  /**
+   * Payments entered in the longer roster window, read only to find patients.
+   * Nothing is stored; a failed or capped sweep is its own gap, not a payments failure.
+   */
+  async function paymentRoster(
+    from: string,
+    to: string,
+    cap: number,
+    onRows: (rows: Record<string, unknown>[]) => void,
+  ) {
+    const startedAt = new Date();
+    const it = client.pages(OD_PATHS.payments, { DateEntry: from }, { cap });
+    let rows = 0;
+    let pages = 0;
+    let gap: string | null = null;
+    let error: string | undefined;
+    try {
+      for (;;) {
+        const n = await it.next();
+        if (n.done) {
+          if (n.value.truncated) gap = `stopped at the cap of ${cap} payments`;
+          break;
+        }
+        pages++;
+        rows += n.value.length;
+        onRows(n.value);
+      }
+    } catch (e) {
+      if (mustStop(e)) throw e;
+      error = (e as Error).message;
+      gap = `failed after ${rows} payments (${error.slice(0, 200)})`;
+    }
+    await store.recordPull({
+      generationId: gen,
+      office,
+      resource: "payment_roster",
+      status: error ? "failed" : gap ? "partial" : "ok",
+      rows,
+      pages,
+      rangeFrom: from,
+      rangeTo: to,
+      startedAt,
+      error: error?.slice(0, 500),
+    });
+    if (gap)
+      findings.push({
+        code: error ? "payment_roster_failed" : "payment_roster_truncated",
+        severity: "gap",
+        count: rows,
+        detail: `The payment sweep that finds patients (entered since ${from}) ${gap}; procedure histories of patients known only from other payments may be missing until the next full rebuild. Displayed payments are not affected.`,
+      });
   }
 
   async function collectAll(path: string, params: Params, limit: number) {
@@ -214,7 +553,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
         try {
           await fetchOne(p);
         } catch (e) {
-          if ((e as OdError).kind === "cancelled") throw e;
+          if (mustStop(e)) throw e;
           failed.push(p);
         }
       },
@@ -231,11 +570,12 @@ function makeRun(ctx: EngineCtx, gen: number) {
         async (p) => {
           try {
             await fetchOne(p);
-          } catch {
+          } catch (first) {
+            if (mustStop(first)) throw first;
             try {
               await fetchOne(p, settings.fallbackPageSize);
             } catch (e) {
-              if ((e as OdError).kind === "cancelled") throw e;
+              if (mustStop(e)) throw e;
               dropped.push(p);
             }
           }
@@ -280,7 +620,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
             prepareRows("paysplits", raw).rows,
           );
         } catch (e) {
-          if ((e as OdError).kind === "cancelled") throw e;
+          if (mustStop(e)) throw e;
           failedPays.push(payNum);
         }
       },
@@ -386,7 +726,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
           prepareRows("claimprocs", raw).rows,
         );
       } catch (e) {
-        if ((e as OdError).kind === "cancelled") throw e;
+        if (mustStop(e)) throw e;
         claimFails++;
       }
     });
@@ -423,7 +763,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
       try {
         await lookup(p);
       } catch (e) {
-        if ((e as OdError).kind === "cancelled") throw e;
+        if (mustStop(e)) throw e;
         firstFail.push(p);
       }
     });
@@ -435,7 +775,7 @@ function makeRun(ctx: EngineCtx, gen: number) {
         try {
           await lookup(p);
         } catch (e) {
-          if ((e as OdError).kind === "cancelled") throw e;
+          if (mustStop(e)) throw e;
           lookupFailed.push(p);
         }
       }
@@ -467,17 +807,20 @@ function makeRun(ctx: EngineCtx, gen: number) {
     const coverage = await store.coverage(gen);
     const complete =
       !findings.some((f) => f.severity !== "info") && failures.length === 0;
-    return store.publish(gen, {
-      complete,
-      counts,
-      coverage,
-      failures,
-      findings,
-    });
+    if (ctx.signal?.aborted) throw new OdError("cancelled", "cancelled");
+    return store.publish(
+      gen,
+      { complete, counts, coverage, failures, findings },
+      ctx.lease,
+    );
   }
 
   return {
     sweep,
+    filteredSweep,
+    filterRejected,
+    paymentRoster,
+    needFull,
     patientHistories,
     adjustmentCensus,
     paysplitsFor,
@@ -511,7 +854,7 @@ async function guarded(
       verified: run.verified,
     };
   } catch (e) {
-    const msg = (e as Error).message;
+    const msg = safeMessage(e);
     const rejected = e instanceof Rejected;
     if (!rejected)
       run.findings.push({
@@ -526,6 +869,7 @@ async function guarded(
       generationId: gen,
       findings: run.findings,
       error: msg,
+      database: databaseProblem(e) ?? undefined,
       verified: run.verified,
       needsFull: run.findings.some(
         (f) =>
@@ -588,10 +932,13 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
     ctx.log?.(
       `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${payFrom}`,
     );
-    const pays = await run.sweep(
+    const censusIds = {
+      ids: [...statuses.keys()].sort((a, b) => a - b),
+      complete: !census.truncated,
+    };
+    const pays = await run.filteredSweep(
       "payments",
-      OD_PATHS.payments,
-      { DateEntry: payFrom },
+      payFrom,
       settings.paymentCap,
       (rows) => {
         addPat(rows);
@@ -601,15 +948,27 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
         }
       },
       { from: payFrom, to: today },
+      {
+        patients: censusIds,
+        onScan: (rows) =>
+          addPat(rows.filter((r) => String(r.DateEntry ?? "") >= lookStart)),
+      },
     );
+    // A recovered read already saw every payment; a shorter window adds nobody.
+    if (pays.ok && !pays.recovered && lookStart < payFrom) {
+      ctx.log?.(
+        `[sync] office=${office} generation=${gen} mode=full GET ${OD_PATHS.payments} DateEntry=${lookStart} (roster only)`,
+      );
+      await run.paymentRoster(lookStart, today, settings.rosterCap, addPat);
+    }
     const claimFrom = odDateTime(daysAgo(now, settings.rosterLookbackDays), tz);
-    const claims = await run.sweep(
+    const claims = await run.filteredSweep(
       "claims",
-      OD_PATHS.claims,
-      { SecDateTEdit: claimFrom },
+      claimFrom,
       settings.rosterCap,
       addPat,
       { from: claimFrom.slice(0, 10), to: today },
+      { patients: censusIds },
     );
     for (const [name, r] of [
       ["appointments", apts],
@@ -661,7 +1020,7 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
           await store.write(gen, office, res, prepareRows(res, raw).rows);
           run.known.add(res);
         } catch (e) {
-          if ((e as OdError).kind === "cancelled") throw e;
+          if (mustStop(e)) throw e;
           if ((e as OdError).kind !== "not_found") sampleFails++;
         }
       }
@@ -711,33 +1070,57 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
       ctx.log?.(
         `[sync] office=${office} generation=${gen} mode=incremental GET /${res} ${filter}=${value}`,
       );
-      const r = await run.sweep(
-        res,
-        `/${res}`,
-        { [filter]: value },
-        settings.rosterCap,
-        (rows) => {
-          for (const row of rows) {
-            const p = num(row.PatNum);
-            if (p) affected.add(p);
-            if (res === "payments") {
-              const n = num(row.PayNum);
-              if (n) payNums.push(n);
-            }
+      const onRows = (rows: Record<string, unknown>[]) => {
+        for (const row of rows) {
+          const p = num(row.PatNum);
+          if (p) affected.add(p);
+          if (res === "payments") {
+            const n = num(row.PayNum);
+            if (n) payNums.push(n);
           }
-        },
-        { from: sinceStr.slice(0, 10), to: null },
-      );
-      if (!r.ok) {
-        if (r.error?.kind === "bad_request")
-          run.findings.push({
-            code: "unsupported_change_filter",
-            severity: "fatal",
-            resource: res,
-            detail: `${res} rejected the ${filter} filter; a full rebuild is required.`,
-          });
-        throw new Error(`Change sweep failed (${res}): ${r.error?.message}`);
+        }
+      };
+      const window = { from: sinceStr.slice(0, 10), to: null };
+      let r: { ok: boolean; truncated: boolean; error?: OdError };
+      if (res === "claims" || res === "payments")
+        r = await run.filteredSweep(
+          res,
+          value,
+          settings.rosterCap,
+          onRows,
+          window,
+          { escalate: true },
+        );
+      else {
+        // A full rebuild does not use these filters.
+        if (
+          await store.filterRejection(
+            office,
+            res,
+            filter,
+            settings.filterRetryHours,
+          )
+        ) {
+          run.needFull(res, filter);
+          throw new Error(
+            `Change sweep skipped (${res}): this office rejected ${filter}`,
+          );
+        }
+        r = await run.sweep(
+          res,
+          `/${res}`,
+          { [filter]: value },
+          settings.rosterCap,
+          onRows,
+          window,
+        );
+        if (r.error && (await run.filterRejected(`/${res}`, filter, r.error))) {
+          await store.rejectFilter(office, res, filter, null, true);
+          run.needFull(res, filter);
+        }
       }
+      if (!r.ok)
+        throw new Error(`Change sweep failed (${res}): ${r.error?.message}`);
       if (r.truncated) {
         run.findings.push({
           code: "change_sweep_truncated",
@@ -837,5 +1220,6 @@ const REASSESSED = new Set([
   "claims_missing_detail",
   "patient_lookup_failed",
   "incremental_scope",
+  "filter_recovered",
   "fatal",
 ]);

@@ -41,7 +41,8 @@ export const audit = createServerOnlyFn(
         detail,
       });
     } catch (e) {
-      console.error("[audit] write failed", (e as Error).message);
+      const { logMessage } = await import("@/server/db/problem");
+      console.error("[audit] write failed", logMessage(e));
     }
   },
 );
@@ -234,9 +235,10 @@ export const locationsPayload = createServerOnlyFn(async () => {
   try {
     statuses = await collectStatuses();
   } catch (e) {
-    console.error("[db] status query failed:", (e as Error).message);
-    dbError =
-      "The database is unavailable; stored snapshots cannot be read right now.";
+    const { databaseProblem, logMessage } = await import("@/server/db/problem");
+    console.error("[db] status query failed:", logMessage(e));
+    const ref = databaseProblem(e)?.ref;
+    dbError = `The database is unavailable; stored snapshots cannot be read right now.${ref ? ` Reference ${ref}.` : ""}`;
   }
   return {
     offices: offices.offices.map((o) => ({

@@ -16,9 +16,14 @@ import {
 import { RESOURCES } from "@/lib/resources";
 import { visibleTabs } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
-import { getOfficeReport, getSnapshotDetail } from "@/services/appService";
+import {
+  getIndependentReport,
+  getOfficeReport,
+  getSnapshotDetail,
+} from "@/services/appService";
 import {
   AdminTab,
+  ArPanel,
   ClinicalTab,
   CommsTab,
   FinanceTab,
@@ -69,6 +74,12 @@ function OfficePage() {
       q.state.data?.meta.state === "building" || q.state.data?.meta.building
         ? 5000
         : false,
+  });
+  const independent = useQuery({
+    queryKey: ["office-report", slug, params, "independent"],
+    queryFn: () => getIndependentReport({ data: { office: slug, ...params } }),
+    enabled: report.data === null,
+    refetchInterval: 60_000,
   });
   const tabs = visibleTabs(data?.locations?.featureExtendedTabs ?? false);
   const tab =
@@ -136,6 +147,8 @@ function OfficePage() {
             loading={report.isLoading}
             error={report.error as Error | null}
             data={report.data ?? null}
+            independent={independent.data ?? null}
+            independentError={independent.error as Error | null}
             rangeLabel={
               "preset" in params
                 ? (params.preset ?? "all")
@@ -324,6 +337,8 @@ function ReportArea({
   loading,
   error,
   data,
+  independent,
+  independentError,
   rangeLabel,
 }: {
   tab: string;
@@ -332,6 +347,8 @@ function ReportArea({
   loading: boolean;
   error: Error | null;
   data: Report | null;
+  independent: Awaited<ReturnType<typeof getIndependentReport>> | null;
+  independentError: Error | null;
   rangeLabel: string;
 }) {
   if (status !== "configured")
@@ -353,12 +370,37 @@ function ReportArea({
     );
   if (!data)
     return (
-      <Panel>
-        <p className="text-[var(--tm-muted)]">
-          No snapshot has been published for this office yet, so there is
-          nothing to report. Use Refresh to queue a pull.
-        </p>
-      </Panel>
+      <>
+        {tab === "production" && independent?.providerReport && (
+          <ProviderTab
+            r={independent.providerReport}
+            office={slug}
+            rangeLabel={rangeLabel}
+          />
+        )}
+        {tab === "production" && independent?.ledgerReason && (
+          <Panel className="mb-3">
+            <p className="text-[var(--tm-muted)]">{independent.ledgerReason}</p>
+          </Panel>
+        )}
+        {tab === "finance" && independent && (
+          <ArPanel ar={independent.arAging} office={slug} />
+        )}
+        {independentError && (
+          <Panel className="mb-3">
+            <p className="text-red-600">
+              Could not load the ledger or AR aging: {independentError.message}
+            </p>
+          </Panel>
+        )}
+        <Panel className="mt-3">
+          <p className="text-[var(--tm-muted)]">
+            No snapshot has been published for this office yet, so there is
+            nothing {tab === "production" || tab === "finance" ? "more " : ""}
+            to report. Use Refresh to queue a pull.
+          </p>
+        </Panel>
+      </>
     );
   const m = data.meta;
   const body = (() => {

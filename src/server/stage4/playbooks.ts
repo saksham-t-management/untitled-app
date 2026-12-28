@@ -560,6 +560,8 @@ async function composeSnapshot(
     `Group MTD net production: ${usdCents(t.mtdProduction)}`,
     `Group MTD practice collections: ${usdCents(t.mtdCollections)}`,
     `Group MTD new patients: ${t.mtdNewPatients ?? "unavailable"}`,
+    `Group net production ${date}: ${t.dayProduction === null ? "unavailable" : usdCents(t.dayProduction)}`,
+    `Group practice collections ${date}: ${t.dayCollections === null ? "unavailable" : usdCents(t.dayCollections)}`,
     "",
     incomplete
       ? "DATA INCOMPLETE — affected offices:"
@@ -864,6 +866,7 @@ async function composeProdColl(
       { from: range.from, to: range.to },
       today,
       deps.report,
+      deps.tz,
     );
     const pct =
       f.production && f.collections !== null
@@ -883,7 +886,7 @@ async function composeProdColl(
       f.notices.join(" "),
     ]);
     lines.push(
-      `${o.code}: production ${usdCents(f.production)}, collections ${usdCents(f.collections)} (${f.source})`,
+      `${o.code}: production ${usdCents(f.production)}, collections ${usdCents(f.collections)} (${f.source})${f.freshness?.reason ? ` — ${f.freshness.reason}` : ""}`,
     );
   }
   const csv = `${rows.map((r) => r.map(csvCell).join(",")).join("\r\n")}\r\n`;

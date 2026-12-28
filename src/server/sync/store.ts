@@ -175,10 +175,20 @@ export function createSyncStore(db: Db) {
         .values({ ...p, finishedAt: p.finishedAt ?? new Date() });
     },
 
-    async publish(gen: number, m: Meta): Promise<"published" | "stale"> {
-      const r = await db.execute(sql`SELECT od_publish(${gen}, ${m.complete},
+    /** With a lease, publishes only while that worker still holds the job. */
+    async publish(
+      gen: number,
+      m: Meta,
+      lease?: { jobId: number; workerId: string },
+    ): Promise<"published" | "stale"> {
+      const args = sql`${gen}, ${m.complete},
         ${JSON.stringify(m.counts)}::jsonb, ${JSON.stringify(m.coverage)}::jsonb,
-        ${JSON.stringify(m.failures)}::jsonb, ${JSON.stringify(m.findings)}::jsonb) AS r`);
+        ${JSON.stringify(m.failures)}::jsonb, ${JSON.stringify(m.findings)}::jsonb`;
+      const r = await db.execute(
+        lease
+          ? sql`SELECT od_publish_fenced(${lease.jobId}, ${lease.workerId}, ${args}) AS r`
+          : sql`SELECT od_publish(${args}) AS r`,
+      );
       const result = rowsOf<{ r: "published" | "stale" }>(r)[0].r;
       if (result === "published") {
         // Patient lookup follows the published snapshot; a failure here never fails the publish.
@@ -304,6 +314,35 @@ export function createSyncStore(db: Db) {
           AND id NOT IN (SELECT generation_id FROM od_view_cache WHERE office = ${office})
           AND id NOT IN (SELECT id FROM od_generations WHERE office = ${office}
             AND status IN ('superseded', 'failed') ORDER BY id DESC LIMIT ${keep})`);
+    },
+
+    /** A filter this office rejected within the last `hours`, and what works instead. */
+    async filterRejection(
+      office: string,
+      resource: string,
+      filter: string,
+      hours: number,
+    ): Promise<{ mode: "unfiltered" | "patient" | null } | null> {
+      const r = await db.execute(sql`
+        SELECT mode FROM od_filter_rejections WHERE office = ${office} AND resource = ${resource}
+          AND filter = ${filter} AND rejected_at > now() - make_interval(hours => ${hours}::int)`);
+      return rowsOf<{ mode: "unfiltered" | "patient" | null }>(r)[0] ?? null;
+    },
+
+    /** Record a rejection; a known one only gains its working mode, so it still expires. */
+    async rejectFilter(
+      office: string,
+      resource: string,
+      filter: string,
+      mode: "unfiltered" | "patient" | null,
+      isNew: boolean,
+    ) {
+      await db.execute(sql`
+        INSERT INTO od_filter_rejections AS f (office, resource, filter, mode)
+        VALUES (${office}, ${resource}, ${filter}, ${mode})
+        ON CONFLICT (office, resource) DO UPDATE SET filter = EXCLUDED.filter,
+          mode = CASE WHEN ${isNew}::boolean THEN EXCLUDED.mode ELSE COALESCE(EXCLUDED.mode, f.mode) END,
+          rejected_at = CASE WHEN ${isNew}::boolean THEN now() ELSE f.rejected_at END`);
     },
 
     async markAttempt(office: string, mode: string) {

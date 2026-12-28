@@ -1,3 +1,13 @@
+import { databaseProblem } from "@/server/db/problem";
+import {
+  backoffMs,
+  LANE,
+  MAX_PACE_WAIT_MS,
+  type Pacer,
+  paceGate,
+  paceKey,
+  parseRetryAfter,
+} from "@/server/od/pacing";
 import {
   assertReadOnlyRequest,
   SHORT_QUERY_PATH,
@@ -24,6 +34,9 @@ export class OdError extends Error {
   status?: number;
   pagesFetched: number;
   rowsFetched: number;
+  /** Error text returned by Open Dental (clipped), without method or path. */
+  detail = "";
+  retryAfterMs: number | null = null;
   constructor(
     kind: OdErrorKind,
     message: string,
@@ -107,6 +120,13 @@ export type OdClientOptions = {
   retryBaseMs?: number;
   concurrency?: number;
   signal?: AbortSignal;
+  /** Shared spacing and cooldowns for this customer key. */
+  pacer?: Pacer;
+  /** Who goes first when several requests wait for the key (see LANE). */
+  lane?: number;
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  random?: () => number;
 };
 
 export type Params = Record<string, string | number | undefined>;
@@ -114,24 +134,26 @@ export type Params = Record<string, string | number | undefined>;
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(new OdError("cancelled", "cancelled"));
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        reject(new OdError("cancelled", "cancelled"));
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new OdError("cancelled", "cancelled"));
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 
 export class OdClient {
   readonly office: string;
   private auth: string;
+  private paceId: string;
   private o: Required<
-    Omit<OdClientOptions, "signal" | "developerKey" | "customerKey">
+    Omit<OdClientOptions, "signal" | "developerKey" | "customerKey" | "pacer">
   > & {
     signal?: AbortSignal;
+    pacer?: Pacer;
   };
   requests = 0;
 
@@ -141,6 +163,7 @@ export class OdClient {
       throw new Error(`Office ${opts.office} has no Open Dental credentials`);
     this.office = opts.office;
     this.auth = `ODFHIR ${opts.developerKey}/${opts.customerKey}`;
+    this.paceId = paceKey(opts.customerKey);
     this.o = {
       office: opts.office,
       baseUrl: opts.baseUrl.replace(/\/+$/, ""),
@@ -150,6 +173,11 @@ export class OdClient {
       retryBaseMs: opts.retryBaseMs ?? 500,
       concurrency: Math.min(4, Math.max(1, opts.concurrency ?? 4)),
       signal: opts.signal,
+      pacer: opts.pacer,
+      lane: opts.lane ?? LANE.sync,
+      now: opts.now ?? Date.now,
+      sleep: opts.sleep ?? sleep,
+      random: opts.random ?? Math.random,
     };
   }
 
@@ -165,6 +193,79 @@ export class OdClient {
     return u.toString();
   }
 
+  private async wait(ms: number) {
+    try {
+      await this.o.sleep(ms, this.o.signal);
+    } catch (e) {
+      if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+      throw e;
+    }
+  }
+
+  /** Wait for this customer key's next slot, honoring cooldowns set meanwhile. */
+  private async pace(pacer: Pacer) {
+    const { store, intervalMs } = pacer;
+    for (;;) {
+      const ms = await store.reserve(this.paceId, intervalMs, MAX_PACE_WAIT_MS);
+      if (ms === null)
+        throw new OdError(
+          "rate_limited",
+          "Open Dental asked this customer key to wait longer than one request may; retry later",
+        );
+      if (ms > 0) await this.wait(ms);
+      if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
+      if ((await store.cooldownLeft(this.paceId)) <= 0) return;
+    }
+  }
+
+  /**
+   * Admission: the key's gate, then the office's in-flight limit, then the
+   * paced slot. Waiting for a slot happens before the request timeout starts.
+   */
+  private async admit(): Promise<() => void> {
+    const { pacer, signal } = this.o;
+    const sem = officeSemaphore(this.office, this.o.concurrency);
+    if (!pacer || pacer.intervalMs <= 0) {
+      const release = await sem.acquire(signal);
+      try {
+        if (pacer) await this.pace(pacer);
+        return release;
+      } catch (e) {
+        release();
+        throw e;
+      }
+    }
+    const leave = await paceGate(this.paceId).enter(
+      this.o.lane,
+      signal,
+      () => new OdError("cancelled", "cancelled"),
+    );
+    let release: (() => void) | undefined;
+    try {
+      release = await sem.acquire(signal);
+      await this.pace(pacer);
+      return release;
+    } catch (e) {
+      release?.();
+      throw e;
+    } finally {
+      leave();
+    }
+  }
+
+  private retryDelay(err: OdError, attempt: number) {
+    if (err.kind !== "rate_limited")
+      return backoffMs(this.o.retryBaseMs, attempt, this.o.random);
+    return (
+      err.retryAfterMs ??
+      backoffMs(
+        Math.max(this.o.retryBaseMs, this.o.pacer?.intervalMs ?? 0),
+        attempt,
+        this.o.random,
+      )
+    );
+  }
+
   async request(
     method: "GET" | "PUT",
     path: string,
@@ -177,25 +278,36 @@ export class OdClient {
     } catch (e) {
       throw new OdError("readonly", (e as Error).message);
     }
-    const sem = officeSemaphore(this.office, this.o.concurrency);
     let attempt = 0;
     for (;;) {
       if (this.o.signal?.aborted) throw new OdError("cancelled", "cancelled");
-      const release = await sem.acquire(this.o.signal);
+      let release: (() => void) | undefined;
       let err: OdError;
       try {
+        release = await this.admit();
         return await this.once(method, path, params, body);
       } catch (e) {
+        // Pacing storage failed: nothing was sent, and it is not an Open Dental error.
+        const db = databaseProblem(e);
+        if (db) throw db;
         err =
           e instanceof OdError
             ? e
             : new OdError("network", (e as Error).message);
       } finally {
-        release();
+        release?.();
       }
-      if (!err.retryable || attempt >= this.o.retries) throw err;
       attempt++;
-      await sleep(this.o.retryBaseMs * 2 ** (attempt - 1), this.o.signal);
+      const delay = this.retryDelay(err, attempt);
+      if (err.kind === "rate_limited")
+        await this.o.pacer?.store.cooldown(this.paceId, delay);
+      if (
+        !err.retryable ||
+        attempt > this.o.retries ||
+        delay > MAX_PACE_WAIT_MS
+      )
+        throw err;
+      await this.wait(delay);
     }
   }
 
@@ -277,7 +389,18 @@ export class OdClient {
               : s >= 500
                 ? "server"
                 : "bad_request";
-      throw new OdError(kind, `HTTP ${s} ${method} ${path}: ${snippet}`, s);
+      const err = new OdError(
+        kind,
+        `HTTP ${s} ${method} ${path}: ${snippet}`,
+        s,
+      );
+      err.detail = snippet;
+      if (kind === "rate_limited")
+        err.retryAfterMs = parseRetryAfter(
+          res.headers.get("retry-after"),
+          this.o.now(),
+        );
+      throw err;
     }
     if (res.status === 204) return [];
     if (!text.trim())

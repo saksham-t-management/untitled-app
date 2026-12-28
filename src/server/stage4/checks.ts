@@ -180,10 +180,25 @@ export async function applicationFigures(
     m = addMonthStr(m)
   ) {
     const c = await readCache(db, "np", office, m);
-    npMonths[m] = c?.fetchedAt ? await readNewPatientDays(db, office, m) : null;
+    // A count read before the compared date is missing, not a difference.
+    const last = m === date.slice(0, 7) ? date : `${m}-31`;
+    const read = c?.fetchedAt
+      ? practiceClock(new Date(c.fetchedAt), deps.tz).date
+      : null;
+    npMonths[m] =
+      read && (read >= last || read.slice(0, 7) > m)
+        ? await readNewPatientDays(db, office, m)
+        : null;
   }
   for (const k of ["current", "mtd", "ytd"] as Window[]) {
-    const cov = await ledgerCoverage(db, office, w[k], today, deps.report);
+    const cov = await ledgerCoverage(
+      db,
+      office,
+      w[k],
+      today,
+      deps.report,
+      deps.tz,
+    );
     let np: number | null = 0;
     for (const [m, days] of Object.entries(npMonths)) {
       if (m < w[k].from.slice(0, 7)) continue;
@@ -195,8 +210,13 @@ export async function applicationFigures(
         .filter(([d]) => d >= w[k].from && d <= w[k].to)
         .reduce((s, [, n]) => s + n, 0);
     }
-    if (!cov.covered) {
-      notes.push(`${k}: ledger not available (${cov.reason})`);
+    const why = !cov.covered
+      ? cov.reason
+      : cov.freshness.state === "current"
+        ? null
+        : cov.freshness.reason;
+    if (!cov.covered || why) {
+      notes.push(`${k}: ledger not available (${why})`);
       out[k] = {
         gross: null,
         adjustments: null,

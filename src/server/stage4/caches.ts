@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import type { ReportSettings } from "@/lib/reportSettings";
 import type { Stage4Settings } from "@/lib/stage4Settings";
 import { addDays, addMonths, monthBounds, monthOf } from "@/lib/stage4/time";
+import { mustStop } from "@/server/db/problem";
 import type { OdClient } from "@/server/od/client";
 import { OdError } from "@/server/od/client";
 import { shortQueryAll, TruncatedError } from "@/server/reports/ledger";
@@ -69,9 +70,11 @@ async function storeOk(
   kind: CacheKind,
   month: string,
   data: Record<string, unknown>,
+  startedAt: Date,
   extra: unknown[] = [],
 ) {
-  const now = new Date().toISOString();
+  // Freshness counts from the start of the read, not from when it was stored.
+  const now = startedAt.toISOString();
   await db.batch([
     ...(extra as never[]),
     db.execute(sql`
@@ -88,12 +91,13 @@ async function storeFailure(
   kind: CacheKind,
   month: string,
   e: unknown,
+  startedAt: Date,
 ) {
   const status = e instanceof TruncatedError ? "truncated" : "failed";
   const msg = String((e as Error).message ?? e).slice(0, 500);
   await db.execute(sql`
     INSERT INTO od_month_cache (office, kind, month, status, attempted_at, error)
-    VALUES (${office}, ${kind}, ${month}, ${status}, now(), ${msg})
+    VALUES (${office}, ${kind}, ${month}, ${status}, ${startedAt.toISOString()}, ${msg})
     ON CONFLICT (office, kind, month) DO UPDATE SET status = EXCLUDED.status,
       attempted_at = EXCLUDED.attempted_at, error = EXCLUDED.error`);
 }
@@ -160,9 +164,11 @@ export async function refreshNewPatients(
   months: string[],
   today: string,
   rs: ReportSettings,
+  clock: () => Date = () => new Date(),
 ) {
   const out = { refreshed: [] as string[], failed: [] as string[] };
   for (const m of months) {
+    const startedAt = clock();
     try {
       const days = await fetchNewPatients(client, m, today, rs.ledgerMaxPages);
       const del = db.execute(
@@ -174,14 +180,14 @@ export async function refreshNewPatients(
         ),
       );
       const total = Object.values(days).reduce((s, n) => s + n, 0);
-      await storeOk(db, office, "np", m, { total, through: today }, [
+      await storeOk(db, office, "np", m, { total, through: today }, startedAt, [
         del,
         ...ins,
       ]);
       out.refreshed.push(m);
     } catch (e) {
-      if (e instanceof OdError && e.kind === "cancelled") throw e;
-      await storeFailure(db, office, "np", m, e);
+      if (mustStop(e)) throw e;
+      await storeFailure(db, office, "np", m, e, startedAt);
       out.failed.push(m);
       if (e instanceof OdError && e.kind === "refused") break;
     }
@@ -284,18 +290,20 @@ export async function refreshPriorYear(
   office: string,
   months: string[],
   rs: ReportSettings,
+  clock: () => Date = () => new Date(),
 ) {
   const out = { refreshed: [] as string[], failed: [] as string[] };
   for (const m of months) {
+    const startedAt = clock();
     try {
       const days = await fetchPriorYear(client, m, rs.ledgerMaxPages);
       const total =
         Math.round(Object.values(days).reduce((s, v) => s + v, 0) * 100) / 100;
-      await storeOk(db, office, "prior", m, { days, total });
+      await storeOk(db, office, "prior", m, { days, total }, startedAt);
       out.refreshed.push(m);
     } catch (e) {
-      if (e instanceof OdError && e.kind === "cancelled") throw e;
-      await storeFailure(db, office, "prior", m, e);
+      if (mustStop(e)) throw e;
+      await storeFailure(db, office, "prior", m, e, startedAt);
       out.failed.push(m);
     }
   }
@@ -390,14 +398,16 @@ export async function refreshScheduled(
   office: string,
   month: string,
   rs: ReportSettings,
+  clock: () => Date = () => new Date(),
 ) {
+  const startedAt = clock();
   try {
     const data = await fetchScheduled(client, month, rs.ledgerMaxPages);
-    await storeOk(db, office, "sched", month, data);
+    await storeOk(db, office, "sched", month, data, startedAt);
     return { ok: true as const, data };
   } catch (e) {
-    if (e instanceof OdError && e.kind === "cancelled") throw e;
-    await storeFailure(db, office, "sched", month, e);
+    if (mustStop(e)) throw e;
+    await storeFailure(db, office, "sched", month, e, startedAt);
     return { ok: false as const, error: (e as Error).message };
   }
 }

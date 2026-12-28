@@ -1,9 +1,15 @@
 import { createServerOnlyFn } from "@tanstack/react-start";
+import { logMessage, safeMessage } from "@/server/db/problem";
 
 type G = typeof globalThis & {
   __tmSync?: {
     started: boolean;
+    /** Syncs are being drained by at least one tick. */
     draining: boolean;
+    drains?: number;
+    scheduling?: boolean;
+    /** Why background work is paused, when the database is not ready. */
+    dbProblem?: { message: string; ref: string; since: string } | null;
     lastTickAt: string | null;
     lastTickError: string | null;
     reportsDraining?: boolean;
@@ -27,6 +33,32 @@ g.__tmSync ??= {
 const state = g.__tmSync;
 
 export const workerId = `w-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * Check the database before any job is claimed, so an outage or a missing
+ * update pauses all lanes once and leaves queued work untouched. The next tick
+ * checks again and resumes on its own.
+ */
+const notReady = createServerOnlyFn(
+  async (db: import("@/server/sync/store").Db) => {
+    const { readinessProblem } = await import("@/server/db/readiness");
+    const p = await readinessProblem(db);
+    if (!p) {
+      if (state.dbProblem)
+        console.log("[db] ready again; background work resumes");
+      state.dbProblem = null;
+      return null;
+    }
+    if (state.dbProblem?.ref !== p.ref)
+      console.error(`[db] not ready; background work paused ${p.logLine}`);
+    state.dbProblem = {
+      message: p.message,
+      ref: p.ref,
+      since: state.dbProblem?.since ?? new Date().toISOString(),
+    };
+    return p;
+  },
+);
 
 export const getDeps = createServerOnlyFn(async () => {
   const { getDb } = await import("@/lib/db");
@@ -100,15 +132,16 @@ export const opsTick = createServerOnlyFn(async (reason: string) => {
       throw new Error("configuration invalid; report operations paused");
     const deps = await getOpsDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
+    if (await notReady(deps.db)) return { skipped: true, notReady: true };
     const { opsStep } = await import("@/server/stage4/ops");
     const r = await opsStep(deps);
     state.lastOpsAt = new Date().toISOString();
     state.lastOpsError = null;
     return { reason, ...r };
   } catch (e) {
-    state.lastOpsError = (e as Error).message;
-    console.error(`[ops] tick failed: ${(e as Error).message}`);
-    return { error: (e as Error).message };
+    state.lastOpsError = safeMessage(e);
+    console.error(`[ops] tick failed: ${logMessage(e)}`);
+    return { error: safeMessage(e) };
   } finally {
     state.opsDraining = false;
   }
@@ -118,10 +151,12 @@ export const kickOps = createServerOnlyFn(() => {
   setTimeout(() => void opsTick("manual"), 0);
 });
 
-/** Report upkeep lane (views, ledger, AR); independent of the sync lane. */
+/**
+ * Report upkeep lane (views, ledger, AR); independent of the sync lane. Due
+ * work is queued on every tick, even while a slow office is still draining.
+ */
 export const reportTick = createServerOnlyFn(async (reason: string) => {
-  if (state.reportsDraining) return { skipped: true };
-  state.reportsDraining = true;
+  let draining = false;
   try {
     const { getConfig } = await import("@/server/core");
     const { report } = getConfig();
@@ -129,6 +164,7 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
       throw new Error("configuration invalid; report upkeep paused");
     const deps = await getReportDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
+    if (await notReady(deps.db)) return { skipped: true, notReady: true };
     const { scheduleReportTasks, drainTasks } = await import(
       "@/server/reports/worker"
     );
@@ -139,12 +175,15 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
       now - state.lastArCheckAt >= deps.report.arCheckHours * 3600000;
     if (arCheck) state.lastArCheckAt = now;
     await scheduleReportTasks(deps, { arCheck });
+    if (state.reportsDraining) return { skipped: true };
+    state.reportsDraining = true;
+    draining = true;
     return { results: await drainTasks(deps) };
   } catch (e) {
-    console.error(`[reports] tick failed: ${(e as Error).message}`);
-    return { error: (e as Error).message };
+    console.error(`[reports] tick failed: ${logMessage(e)}`);
+    return { error: safeMessage(e) };
   } finally {
-    state.reportsDraining = false;
+    if (draining) state.reportsDraining = false;
   }
 });
 
@@ -205,14 +244,20 @@ export const patientIndexTick = createServerOnlyFn(async (reason: string) => {
   }
 });
 
-/** Schedule due offices, then drain the queue. Re-entrant calls are no-ops. */
+/**
+ * Schedule due offices, then drain the queue. Ticks may overlap: a tick during
+ * a long pull fills any free place, and the database claim keeps the limit.
+ */
 export const tick = createServerOnlyFn(async (reason: string) => {
   // The report lane runs on its own: a long sync never delays report upkeep.
   setTimeout(() => void reportTick(reason), 0);
   setTimeout(() => void opsTick(reason), 0);
   setTimeout(() => void mailLaneTick(reason), 0);
   setTimeout(() => void patientIndexTick(reason), 0);
-  if (state.draining) return { skipped: true };
+  if (state.scheduling) return { skipped: true };
+  state.scheduling = true;
+  let scheduled = false;
+  state.drains = (state.drains ?? 0) + 1;
   state.draining = true;
   try {
     const { getConfig } = await import("@/server/core");
@@ -221,19 +266,29 @@ export const tick = createServerOnlyFn(async (reason: string) => {
       throw new Error("configuration invalid; sync paused");
     const deps = await getDeps();
     if (!deps.settings.enabled) return { skipped: true, disabled: true };
+    const problem = await notReady(deps.store.db);
+    if (problem) {
+      state.lastTickError = problem.message;
+      return { skipped: true, notReady: true };
+    }
     const { scheduleDue, drain } = await import("@/server/sync/runner");
     const queued = await scheduleDue(deps);
+    state.scheduling = false;
+    scheduled = true;
+    state.lastTickAt = new Date().toISOString();
     const results = await drain(deps);
     state.lastTickAt = new Date().toISOString();
     state.lastTickError = null;
     await recordTick(reason).catch(() => undefined);
     return { queued, results };
   } catch (e) {
-    state.lastTickError = (e as Error).message;
-    console.error(`[sync] tick failed: ${(e as Error).message}`);
-    return { error: (e as Error).message };
+    state.lastTickError = safeMessage(e);
+    console.error(`[sync] tick failed: ${logMessage(e)}`);
+    return { error: safeMessage(e) };
   } finally {
-    state.draining = false;
+    state.drains = Math.max(0, (state.drains ?? 1) - 1);
+    state.draining = state.drains > 0;
+    if (!scheduled) state.scheduling = false;
   }
 });
 

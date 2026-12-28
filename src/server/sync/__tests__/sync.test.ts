@@ -16,10 +16,14 @@ import { type Dataset, fakeOd, syntheticPractice } from "./fakeOd";
 import { createTestDb, hasDb } from "./testDb";
 
 const BASE = "https://od.test/api/v1";
-const settings = parseSyncSettings({
-  SYNC_RETRY_DELAY_SECONDS: "0",
-  SYNC_SAMPLE_PATIENTS: "2",
-}).settings;
+const settings = {
+  ...parseSyncSettings({
+    SYNC_RETRY_DELAY_SECONDS: "0",
+    SYNC_SAMPLE_PATIENTS: "2",
+  }).settings,
+  // Pacing has its own fake-clock tests.
+  odIntervalSec: 0,
+};
 const noSleep = async () => {};
 
 describe.skipIf(!hasDb)(

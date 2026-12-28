@@ -14,14 +14,15 @@ import {
   refreshPriorYear,
   refreshScheduled,
 } from "@/server/stage4/caches";
+import { databaseProblem, logMessage, safeMessage } from "@/server/db/problem";
 import { type FetchLike, OdClient } from "@/server/od/client";
+import { LANE, pacerFor } from "@/server/od/pacing";
 import { arIsStale, readAr, refreshAr } from "@/server/reports/ar";
 import {
   dueMonths,
   ledgerMonths,
   refreshLedger,
 } from "@/server/reports/ledger";
-import { loadGeneration } from "@/server/reports/load";
 import type { TaskQueue, TaskRow } from "@/server/reports/tasks";
 import { viewsNeedUpkeep, viewUpkeep } from "@/server/reports/views";
 import type { Db } from "@/server/sync/store";
@@ -46,6 +47,7 @@ export function clientFor(
   deps: ReportDeps,
   office: Office,
   signal?: AbortSignal,
+  lane: number = LANE.report,
 ) {
   if (!office.credentials) throw new Error("Office has no credentials");
   return new OdClient({
@@ -58,10 +60,15 @@ export function clientFor(
     retries: deps.sync.odRetries,
     concurrency: deps.sync.odConcurrency,
     signal,
+    pacer: pacerFor(deps.db, deps.sync.odIntervalSec),
+    lane,
   });
 }
 
-/** Queue whatever is due. Cheap: database reads only. */
+/**
+ * Queue whatever is due. Cheap: database reads only. Only cached views need a
+ * published snapshot; the financial tasks query Open Dental on their own.
+ */
 export async function scheduleReportTasks(
   deps: ReportDeps,
   opts: { arCheck: boolean },
@@ -71,7 +78,6 @@ export async function scheduleReportTasks(
   const queued: string[] = [];
   for (const o of deps.offices) {
     if (o.status !== "configured") continue;
-    if (!(await loadGeneration(deps.db, o.slug))) continue;
     if (await viewsNeedUpkeep(deps.db, o.slug, today)) {
       await deps.tasks.enqueue("views", o.slug, { reason: "schedule" });
       queued.push(`views:${o.slug}`);
@@ -142,7 +148,7 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
       today,
       now,
       deps.report,
-      { force: t.payload.force, months: t.payload.months },
+      { force: t.payload.force, months: t.payload.months, clock: deps.now },
     );
   }
   if (t.kind === "np" || t.kind === "prior" || t.kind === "sched") {
@@ -155,6 +161,7 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
         t.office,
         today.slice(0, 7),
         deps.report,
+        deps.now,
       );
     if (t.kind === "np") {
       const months = t.payload.force
@@ -172,6 +179,7 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
         months,
         today,
         deps.report,
+        deps.now,
       );
     }
     const months = t.payload.force
@@ -182,7 +190,14 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
           now,
           s4,
         );
-    return refreshPriorYear(deps.db, client, t.office, months, deps.report);
+    return refreshPriorYear(
+      deps.db,
+      client,
+      t.office,
+      months,
+      deps.report,
+      deps.now,
+    );
   }
   if (t.kind !== "ar") return { skipped: `unknown task ${t.kind}` };
   return refreshAr(
@@ -198,37 +213,61 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
   );
 }
 
+/**
+ * Drain report tasks with a few lanes, so one office's long refresh does not
+ * hold up the others. Results are in claim order.
+ */
 export async function drainTasks(deps: ReportDeps, maxJobs = 50) {
   const results: Array<{ kind: string; office: string; ok: boolean }> = [];
   await deps.tasks.recover();
-  for (let n = 0; n < maxJobs; n++) {
-    const t = await deps.tasks.claim(deps.workerId, deps.sync.leaseSec);
-    if (!t) break;
-    const ctrl = new AbortController();
-    const hb = setInterval(
-      async () => {
-        const ok = await deps.tasks
-          .heartbeat(t.id, deps.workerId, deps.sync.leaseSec)
-          .catch(() => false);
-        if (!ok) ctrl.abort();
-      },
-      Math.max(1000, (deps.sync.leaseSec * 1000) / 3),
-    );
-    try {
-      const res = await runTask(deps, t, ctrl.signal);
-      await deps.tasks.complete(t.id, deps.workerId, res);
-      results.push({ kind: t.kind, office: t.office, ok: true });
-    } catch (e) {
-      deps.log?.(
-        `[reports] ${t.kind} ${t.office} failed: ${(e as Error).message}`,
-      );
-      await deps.tasks
-        .fail(t.id, deps.workerId, (e as Error).message)
-        .catch(() => undefined);
-      results.push({ kind: t.kind, office: t.office, ok: false });
-    } finally {
-      clearInterval(hb);
+  let started = 0;
+  const lane = async () => {
+    while (started < maxJobs) {
+      started++;
+      const t = await deps.tasks.claim(deps.workerId, deps.sync.leaseSec);
+      if (!t) return;
+      const result = { kind: t.kind, office: t.office, ok: false };
+      results.push(result);
+      result.ok = await runClaimedTask(deps, t);
     }
-  }
+  };
+  const lanes = await Promise.allSettled(
+    Array.from({ length: deps.sync.officeConcurrency }, lane),
+  );
+  const failed = lanes.find((l) => l.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
   return results;
+}
+
+async function runClaimedTask(deps: ReportDeps, t: TaskRow): Promise<boolean> {
+  const ctrl = new AbortController();
+  const hb = setInterval(
+    async () => {
+      const ok = await deps.tasks
+        .heartbeat(t.id, deps.workerId, deps.sync.leaseSec)
+        .catch(() => false);
+      if (!ok) ctrl.abort();
+    },
+    Math.max(1000, (deps.sync.leaseSec * 1000) / 3),
+  );
+  try {
+    const res = await runTask(deps, t, ctrl.signal);
+    await deps.tasks.complete(t.id, deps.workerId, res);
+    return true;
+  } catch (e) {
+    deps.log?.(`[reports] ${t.kind} ${t.office} failed: ${logMessage(e)}`);
+    // A database outage is not this task's failure: keep its attempts.
+    if (databaseProblem(e)?.shared) {
+      await deps.tasks
+        .defer(t.id, deps.workerId, 60, { deferred: safeMessage(e) })
+        .catch(() => undefined);
+      return false;
+    }
+    await deps.tasks
+      .fail(t.id, deps.workerId, safeMessage(e))
+      .catch(() => undefined);
+    return false;
+  } finally {
+    clearInterval(hb);
+  }
 }

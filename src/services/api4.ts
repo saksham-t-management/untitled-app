@@ -3,6 +3,7 @@
  * Every handler applies the shared viewer/domain/config checks; mutations
  * also require write access. Page reads use stored data and saved artifacts.
  */
+import { databaseProblem, logMessage, safeMessage } from "@/server/db/problem";
 import { createServerOnlyFn } from "@tanstack/react-start";
 
 const json = (status: number, body: unknown) =>
@@ -15,13 +16,14 @@ const json = (status: number, body: unknown) =>
   });
 
 const dbFailure = (e: unknown) => {
-  const msg = (e as Error).message ?? String(e);
-  console.error("[api4]", msg);
-  if (/database|neon|ECONN|fetch failed/i.test(msg))
+  console.error("[api4]", logMessage(e));
+  const db = databaseProblem(e);
+  if (db)
     return json(500, {
       error: "Database unavailable; this is not the same as having no data.",
+      ref: db.ref,
     });
-  return json(500, { error: msg.slice(0, 300) });
+  return json(500, { error: safeMessage(e).slice(0, 300) });
 };
 
 /** Viewer check for every request; write access for mutations. */
@@ -271,6 +273,7 @@ const payrollFor = createServerOnlyFn(async (url: URL) => {
           period,
           today: c.today,
           rs: c.deps.report,
+          tz: c.deps.tz,
           now: c.now,
         });
   const report = wantFrozen

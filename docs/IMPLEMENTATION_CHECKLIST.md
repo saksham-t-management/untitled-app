@@ -628,8 +628,29 @@ Known limitations (5D): the real Anthropic call path, `output_config.effort` han
 
 Representative PDFs were rendered to `docs/samples/daily-snapshot-sample.pdf` and `docs/samples/morning-schedule-sample.pdf` (synthetic data) and inspected as rendered pages: the SnapShot fits one landscape page with the incomplete banner, all 13 reference offices, totals and summary rows; the morning schedule shows the time grid, lanes, lunch across columns only, an operatory-specific meeting blockout, a fallback column and an unavailable-office page. Web screens (Overview card, Payroll page, Settings panels, data-check panels) were **not** visually reviewed: no browser is available in this sandbox.
 
+## Update 6 — Synchronization recovery, freshness, parallel offices, pacing and database readiness
+
+Tested with simulated Open Dental responses and isolated Postgres schemas unless a row says otherwise.
+
+| Requirement | Implementation | Tests |
+|---|---|---|
+| Ledger, AR, new-patient, prior-year and scheduled-production tasks run before the first snapshot; cached views still wait | `scheduleReportTasks`; `independentReport` feeds the Provider and Finance tabs, `/api/snapshot` (503 body) and payroll | `freshness.db.test.ts` |
+| Rejected claims/payments filter: 400s are classified; the rejection is remembered (`od_filter_rejections`); records are read by unfiltered paging, or per patient where `PatNum` is required (before Open Dental 23.3.11). Incomplete recovery keeps the live snapshot | `badRequest.ts`, `filteredSweep` | `recovery.test.ts` |
+| Wider payment roster (`SYNC_ROSTER_LOOKBACK_DAYS`) finds patients only; its own pull row and gap findings | `paymentRoster` | `recovery.test.ts` |
+| Coverage and freshness are separate, in practice time; stale daily figures are unavailable, monthly ones partial, real zeros stay | `sourceFreshness`, `officeFinancials`, `officeRow`; new CSV "Notes" column | `freshness.db.test.ts` |
+| `SYNC_OFFICE_CONCURRENCY` (2) enforced by the database claim; expired leases cannot be revived; publication needs the live lease | `queue.claim`, `od_publish_fenced`, `drain` | `concurrency.test.ts` |
+| Pacing per customer key across lanes and processes; Retry-After; jittered backoff; only a hash of the key is stored | `pacing.ts`, `od_request_pace` | `pacing.test.ts` (fake clock), `concurrency.test.ts` |
+| Database readiness: tables, columns, keys, functions, permissions and an `od_records` read are checked before any lane claims work. A problem pauses all lanes, shows one message with a `DB-…` reference, and resumes by itself | `readiness.ts`, `problem.ts`, `runtime.ts` | `readiness.test.ts` |
+| Large snapshots are read in pages (the database's HTTP reply is limited to 64 MB) | `readRecords` | `readiness.test.ts`; read-only check on the app database |
+
+**Incident, 28 Dec 2026.** Pulls failed with SQLSTATE 42P01 (`relation "od_request_pace" does not exist`): the pacing code was hot-reloaded into the running preview before migrations `0013` and `0014` were applied. They have since been applied to that database. The separate `od_records` failure was HTTP 507 (reply over 64 MB) on all-time ranges.
+
+**Order of deployment.** Publishing applies migrations. In the preview, run `bun run db:migrate` before editing code that needs a new table. If code does run first, readiness pauses the workers instead of failing each office.
+
+**Limits.** At 5 s per request a full rebuild takes about 1.4 h per 1,000 patient requests for each key. When per-patient recovery is needed, hourly updates become full rebuilds. Raw-data tabs show their fetch time but do not blank days after it.
+
 ## Known limitations
-- **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and falls back to a full rebuild.
+- **Open Dental parameter names** (for example `dateStart`/`dateEnd`, `DateTStamp`, `SecDateTEdit`, `DateEntry`, `PatNum`, `PayNum`, `ClaimNum`) follow the Open Dental v1 documentation. They have only been exercised against the synthetic service, so live verification is pending. If a filter is refused, the app records it and recovers as described in Update 6.
 - **Deleted appointments, claims and payments** are not detectable through modified-since filters. They disappear at the next full rebuild (every 24 h by default). Deleted procedures, adjustments and claim procedures are handled by replacing the affected patients' histories.
 - **Scheduling** depends on the server process plus the optional external tick. With no external scheduler, pulls stop while the platform keeps the server idle, and resume at the next request or restart.
 - **Incremental storage** copies the parent snapshot inside the database every hour. This is correct and atomic, but costs storage write time on large practices. Old generations are pruned (`SYNC_KEEP_GENERATIONS`).

@@ -251,17 +251,15 @@ export function FinancialTab({ r }: { r: S<"financial"> }) {
   );
 }
 
-export function FinanceTab({
-  r,
+/** AR aging has its own background read, so it also shows without a snapshot. */
+export function ArPanel({
+  ar,
   office,
-  rangeLabel,
 }: {
-  r: S<"finance">;
+  ar: S<"finance">["arAging"];
   office: string;
-  rangeLabel: string;
 }) {
   const qc = useQueryClient();
-  const ar = r.arAging;
   const refresh = useMutation({
     mutationFn: () => refreshArAging({ data: office }),
     onSuccess: () => {
@@ -274,76 +272,88 @@ export function FinanceTab({
   });
   const t = ar.totals;
   return (
+    <Panel title="AR aging" className="mb-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--tm-muted)]">
+        <span>
+          As of <span className="font-mono">{ar.asOf ?? "—"}</span> · fetched{" "}
+          <span className="font-mono">{fmtTime(ar.fetchedAt)}</span> ·{" "}
+          {count(ar.patientCount)} patients
+        </span>
+        {ar.lastError && (
+          <Pill tone="bad">
+            Last refresh failed {fmtTime(ar.lastErrorAt)} — showing the last
+            complete report
+          </Pill>
+        )}
+        <button
+          type="button"
+          className={`${chip} ml-auto gap-1`}
+          disabled={refresh.isPending}
+          onClick={() => refresh.mutate()}
+        >
+          <RefreshCw className="size-3.5" />
+          {refresh.data?.queued ? "Refresh queued" : "Refresh AR"}
+        </button>
+      </div>
+      {ar.lastError && (
+        <p className="mb-2 break-words text-xs text-red-600">{ar.lastError}</p>
+      )}
+      {!t ? (
+        <p className="text-xs text-[var(--tm-muted)]">
+          No complete AR aging report has been retrieved yet. It is fetched in
+          the background (or with Refresh AR).
+        </p>
+      ) : (
+        <>
+          <StatGrid>
+            <Stat label="0–30 days" value={money(t.bal0_30)} />
+            <Stat label="31–60 days" value={money(t.bal31_60)} />
+            <Stat label="61–90 days" value={money(t.bal61_90)} />
+            <Stat label="Over 90 days" value={money(t.balOver90)} />
+            <Stat
+              label="Patient portion"
+              value={money(t.patientPortion)}
+              hint="sum of the four buckets"
+            />
+            <Stat label="Total balance" value={money(t.balTotal)} />
+            <Stat label="Ins. pay estimate" value={money(t.insPayEst)} />
+            <Stat label="Ins. write-off estimate" value={money(t.insWoEst)} />
+          </StatGrid>
+          {ar.trend.length > 1 && (
+            <MultiBars
+              title="AR trend (one entry per month)"
+              data={ar.trend.map((x) => ({
+                month: x.month,
+                total: x.totals.balTotal,
+                over90: x.totals.balOver90,
+              }))}
+              x="month"
+              series={[
+                { key: "total", label: "Total", tone: 0 },
+                { key: "over90", label: "Over 90", tone: 1 },
+              ]}
+              line
+            />
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+export function FinanceTab({
+  r,
+  office,
+  rangeLabel,
+}: {
+  r: S<"finance">;
+  office: string;
+  rangeLabel: string;
+}) {
+  return (
     <>
       <Missing resources={r.missing} />
-      <Panel title="AR aging" className="mb-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--tm-muted)]">
-          <span>
-            As of <span className="font-mono">{ar.asOf ?? "—"}</span> · fetched{" "}
-            <span className="font-mono">{fmtTime(ar.fetchedAt)}</span> ·{" "}
-            {count(ar.patientCount)} patients
-          </span>
-          {ar.lastError && (
-            <Pill tone="bad">
-              Last refresh failed {fmtTime(ar.lastErrorAt)} — showing the last
-              complete report
-            </Pill>
-          )}
-          <button
-            type="button"
-            className={`${chip} ml-auto gap-1`}
-            disabled={refresh.isPending}
-            onClick={() => refresh.mutate()}
-          >
-            <RefreshCw className="size-3.5" />
-            {refresh.data?.queued ? "Refresh queued" : "Refresh AR"}
-          </button>
-        </div>
-        {ar.lastError && (
-          <p className="mb-2 break-words text-xs text-red-600">
-            {ar.lastError}
-          </p>
-        )}
-        {!t ? (
-          <p className="text-xs text-[var(--tm-muted)]">
-            No complete AR aging report has been retrieved yet. It is fetched in
-            the background (or with Refresh AR).
-          </p>
-        ) : (
-          <>
-            <StatGrid>
-              <Stat label="0–30 days" value={money(t.bal0_30)} />
-              <Stat label="31–60 days" value={money(t.bal31_60)} />
-              <Stat label="61–90 days" value={money(t.bal61_90)} />
-              <Stat label="Over 90 days" value={money(t.balOver90)} />
-              <Stat
-                label="Patient portion"
-                value={money(t.patientPortion)}
-                hint="sum of the four buckets"
-              />
-              <Stat label="Total balance" value={money(t.balTotal)} />
-              <Stat label="Ins. pay estimate" value={money(t.insPayEst)} />
-              <Stat label="Ins. write-off estimate" value={money(t.insWoEst)} />
-            </StatGrid>
-            {ar.trend.length > 1 && (
-              <MultiBars
-                title="AR trend (one entry per month)"
-                data={ar.trend.map((x) => ({
-                  month: x.month,
-                  total: x.totals.balTotal,
-                  over90: x.totals.balOver90,
-                }))}
-                x="month"
-                series={[
-                  { key: "total", label: "Total", tone: 0 },
-                  { key: "over90", label: "Over 90", tone: 1 },
-                ]}
-                line
-              />
-            )}
-          </>
-        )}
-      </Panel>
+      <ArPanel ar={r.arAging} office={office} />
       <Panel title="Payment reconciliation">
         <div className="mb-2 flex items-center gap-2 text-xs text-[var(--tm-muted)]">
           <span>

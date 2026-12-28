@@ -525,6 +525,7 @@ export function snapshotCsv(
     `Practice collections ${sheet.date}`,
     `Collections/production % ${sheet.date}`,
     "Projected production",
+    "Notes",
   ];
   const money = (v: number | null, na = "unavailable") =>
     v === null ? na : cents(v);
@@ -546,6 +547,7 @@ export function snapshotCsv(
       money(o.dayCollections),
       pct(o.dayPct),
       available(o) ? proj(o.projected) : "unavailable",
+      o.reasons.join(" "),
     ]);
   const t = sheet.totals;
   rows.push([
@@ -562,6 +564,7 @@ export function snapshotCsv(
     money(t.dayCollections),
     pct(t.dayPct),
     proj(t.projected),
+    "",
   ]);
   return `${rows.map((r) => r.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

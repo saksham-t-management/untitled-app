@@ -119,6 +119,25 @@ export function sortProviders(a: ProviderInfo, b: ProviderInfo) {
   return a.order - b.order || a.provNum - b.provNum;
 }
 
+/** The same report with nothing known in its range: no rows, no zeros. */
+export function unavailableReport(
+  r: ProviderReport,
+  reason: string,
+): ProviderReport {
+  const un = new Set(MONEY_KEYS);
+  return {
+    ...r,
+    warnings: [reason, ...r.warnings],
+    unavailable: [...MONEY_KEYS],
+    rows: [],
+    totals: { ...finish(zero(), un), daysWorked: null },
+    monthly: [],
+    daily: null,
+    insuranceChecks: null,
+    practiceCollections: null,
+  };
+}
+
 /** Raw-data fallback: gross ProcFee, signed AdjAmt, -WriteOff, InsPayAmt, splits. */
 export function rawProviderDays(
   rows: {

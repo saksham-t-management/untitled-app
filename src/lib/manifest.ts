@@ -19,6 +19,14 @@ const SYNC_PURPOSE: Record<string, string> = {
   OD_TIMEOUT_MS: "Per-request timeout (ms)",
   OD_RETRIES: "Retries for transient errors (5xx, 429, timeouts)",
   OD_CONCURRENCY: "Concurrent requests per office (max 4)",
+  OD_REQUEST_INTERVAL_SECONDS:
+    "Seconds between requests per Open Dental customer key, shared by syncs, reports and cutoffs in every process. The remote API allows 5 with ApiReadAll only and 1 with any other permission; a localhost API defaults to 0",
+  SYNC_OFFICE_CONCURRENCY:
+    "Offices synchronized at the same time, across all processes",
+  SYNC_RECOVERY_CAP:
+    "Row cap when claims or payments are re-read without a rejected filter; reaching it keeps the previous snapshot",
+  SYNC_FILTER_RETRY_HOURS:
+    "Hours before a filter an office rejected is tried again",
   SYNC_BOOT_DELAY_SECONDS:
     "Delay before the first scheduled pull after server start",
   SYNC_TICK_SECONDS: "In-process scheduler check interval",
@@ -28,7 +36,8 @@ const SYNC_PURPOSE: Record<string, string> = {
   SYNC_PATIENT_CAP: "Patient census cap",
   SYNC_PAYMENT_WINDOW_DAYS: "Recent payment-entry window (days)",
   SYNC_PAYMENT_CAP: "Recent payment cap",
-  SYNC_ROSTER_LOOKBACK_DAYS: "Finance roster lookback (days)",
+  SYNC_ROSTER_LOOKBACK_DAYS:
+    "Finance roster lookback (days), including the wider payment sweep that only finds patients",
   SYNC_ROSTER_CAP: "Roster sweep cap",
   SYNC_RESOURCE_CAP: "Ordinary resource cap",
   SYNC_SAMPLE_PATIENTS: "Document / note / sheet sample size (patients)",
@@ -330,6 +339,18 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     purpose: "Run the background scheduler/worker",
     secret: false,
     default: "true",
+    validation: "true/false",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
+  {
+    name: "OD_EXTRA_PERMISSIONS_CONFIRMED",
+    purpose:
+      "Operator confirmation that the Open Dental key has a permission beyond ApiReadAll; allows OD_REQUEST_INTERVAL_SECONDS below 5",
+    secret: false,
+    default: "false",
     validation: "true/false",
     feature: "Sync",
     afterChange: "Restart",

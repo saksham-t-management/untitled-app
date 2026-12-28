@@ -32,10 +32,14 @@ import { fakeOd, syntheticPractice } from "@/server/sync/__tests__/fakeOd";
 import { createTestDb, hasDb } from "@/server/sync/__tests__/testDb";
 
 const BASE = "https://od.test/api/v1";
-const sync = parseSyncSettings({
-  SYNC_RETRY_DELAY_SECONDS: "0",
-  SYNC_SAMPLE_PATIENTS: "2",
-}).settings;
+const sync = {
+  ...parseSyncSettings({
+    SYNC_RETRY_DELAY_SECONDS: "0",
+    SYNC_SAMPLE_PATIENTS: "2",
+  }).settings,
+  // Pacing has its own fake-clock tests.
+  odIntervalSec: 0,
+};
 const rs = parseReportSettings({}).settings;
 const TODAY = "2026-12-23";
 const all: RangeRequest = {

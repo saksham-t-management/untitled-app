@@ -62,10 +62,11 @@ export const getSyncStatus = createServerFn({ method: "GET" }).handler(
     await requireViewer();
     const { collectStatuses } = await import("@/server/sync/status");
     const { runtimeState } = await import("@/server/sync/runtime");
-    const { lastTickAt, lastTickError } = runtimeState();
+    const { lastTickAt, lastTickError, dbProblem } = runtimeState();
     return {
       offices: await collectStatuses(),
       worker: { lastTickAt, lastTickError },
+      database: dbProblem ?? null,
     };
   },
 );
@@ -140,6 +141,35 @@ export const getOfficeReport = createServerFn({ method: "GET" })
       extended: ctx.extended,
       settings: ctx.deps.report,
       tasks: ctx.deps.tasks,
+      tz: ctx.deps.tz,
+    });
+  });
+
+/** Ledger and AR aging for an office that has no published snapshot yet. */
+export const getIndependentReport = createServerFn({ method: "GET" })
+  .inputValidator((input: RangeInput & { office: string }) => ({
+    office: String(input?.office ?? ""),
+    preset: input?.preset,
+    from: input?.from,
+    to: input?.to,
+  }))
+  .handler(async ({ data }) => {
+    const { requireAppAccess } = await import("@/server/protectedServerFn");
+    await requireAppAccess("read");
+    const { requireViewer, getConfig } = await import("@/server/core");
+    await requireViewer();
+    if (!getConfig().offices.offices.some((o) => o.slug === data.office))
+      throw new Error("Unknown location");
+    const { reportContext } = await import("@/services/api");
+    const ctx = await reportContext(rangeUrl(data));
+    if ("error" in ctx.req) throw new Error(ctx.req.error);
+    const { independentReport } = await import("@/server/reports/serve");
+    return independentReport(ctx.deps.db, {
+      office: data.office,
+      range: ctx.req.range,
+      today: ctx.today,
+      settings: ctx.deps.report,
+      tz: ctx.deps.tz,
     });
   });
 

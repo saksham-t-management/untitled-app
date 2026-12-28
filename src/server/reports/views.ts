@@ -22,6 +22,7 @@ import {
   loadGeneration,
   loadReportInput,
 } from "@/server/reports/load";
+import { safeMessage } from "@/server/db/problem";
 import type { TaskQueue } from "@/server/reports/tasks";
 import type { Db } from "@/server/sync/store";
 
@@ -236,9 +237,7 @@ export async function viewUpkeep(
         built.push(`${j.k.view}:${j.k.rangeFrom}:${j.k.rangeTo}`);
     } catch (e) {
       failed.push(j.k.view);
-      await markError(db, office, j.k, (e as Error).message).catch(
-        () => undefined,
-      );
+      await markError(db, office, j.k, safeMessage(e)).catch(() => undefined);
     }
   }
   const purged = await db.execute(sql`

@@ -27,11 +27,15 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 const REJECTED =
   'HTTP 400 GET /payments: "DateEntry format must be yyyy-MM-dd."';
-const settings = parseSyncSettings({
-  SYNC_RETRY_DELAY_SECONDS: "0",
-  SYNC_SAMPLE_PATIENTS: "0",
-  OD_BASE_URL: BASE,
-}).settings;
+const settings = {
+  ...parseSyncSettings({
+    SYNC_RETRY_DELAY_SECONDS: "0",
+    SYNC_SAMPLE_PATIENTS: "0",
+    OD_BASE_URL: BASE,
+  }).settings,
+  // Pacing has its own fake-clock tests.
+  odIntervalSec: 0,
+};
 
 const clientFor = (office: string, fetch: ReturnType<typeof fakeOd>["fetch"]) =>
   new OdClient({
@@ -148,9 +152,11 @@ describe.skipIf(!hasDb)(
       const full = await runFullSync(ctx);
       expect(full.status).toBe("published");
       // 60 days before 26 Dec 22:30 New York time.
-      expect(sent(f, "/payments", "DateEntry")).toEqual(
-        Array(3).fill("2026-10-27"),
-      );
+      // Then the roster-only sweep, 180 days back.
+      expect(sent(f, "/payments", "DateEntry")).toEqual([
+        ...Array(3).fill("2026-10-27"),
+        ...Array(3).fill("2026-06-29"),
+      ]);
       expect(sent(f, "/claims", "SecDateTEdit")[0]).toMatch(DATE_TIME);
       expect((await store.counts(full.generationId as number)).payments).toBe(
         230,

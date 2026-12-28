@@ -61,35 +61,46 @@ export function createQueue(db: Db) {
     },
 
     /**
-     * Atomically claim the next job: one sync at a time across all workers
-     * (advisory lock + no live lease), highest priority first, then FIFO.
-     * Expired leases are reclaimed (abandoned-job recovery).
+     * Atomically claim the next job, highest priority first, then FIFO, while
+     * fewer than `limit` syncs hold a live lease across all workers. The dedupe
+     * index keeps one active job per office; expired leases are reclaimed.
+     * The lock is its own statement so the count is read after the previous
+     * claimer committed.
      */
-    async claim(workerId: string, leaseSec: number): Promise<JobRow | null> {
-      const r = await db.execute(sql`
-        WITH lk AS (SELECT pg_try_advisory_xact_lock(${LOCK_KEY}) AS ok),
-        cand AS (
+    async claim(
+      workerId: string,
+      leaseSec: number,
+      limit = 1,
+    ): Promise<JobRow | null> {
+      const [, r] = (await db.batch([
+        db.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`),
+        db.execute(sql`
+        WITH cand AS (
           SELECT id FROM jobs
           WHERE kind = 'sync' AND attempts < max_attempts AND (
-            (status = 'queued' AND run_after <= now()) OR (status = 'running' AND lease_until <= now()))
+            (status = 'queued' AND run_after <= clock_timestamp())
+            OR (status = 'running' AND lease_until <= clock_timestamp()))
           ORDER BY priority, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE jobs SET status = 'running', worker_id = ${workerId}, attempts = attempts + 1,
-          lease_until = now() + make_interval(secs => ${leaseSec}), started_at = now()
-        WHERE id IN (SELECT id FROM cand) AND (SELECT ok FROM lk)
-          AND NOT EXISTS (SELECT 1 FROM jobs b WHERE b.kind = 'sync' AND b.status = 'running'
-            AND b.lease_until > now() AND b.id NOT IN (SELECT id FROM cand))
-        RETURNING *`);
+          lease_until = clock_timestamp() + make_interval(secs => ${leaseSec}), started_at = clock_timestamp()
+        WHERE id IN (SELECT id FROM cand)
+          AND (SELECT count(*) FROM jobs b WHERE b.kind = 'sync' AND b.status = 'running'
+            AND b.lease_until > clock_timestamp()) < ${limit}
+        RETURNING *`),
+      ] as never)) as unknown[];
       return rowsOf<JobRow>(r)[0] ?? null;
     },
 
+    /** Extend a lease that is still live; an expired one is lost, its place may be taken. */
     async heartbeat(
       id: number,
       workerId: string,
       leaseSec: number,
     ): Promise<boolean> {
       const r = await db.execute(sql`
-        UPDATE jobs SET lease_until = now() + make_interval(secs => ${leaseSec})
-        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running' RETURNING id`);
+        UPDATE jobs SET lease_until = clock_timestamp() + make_interval(secs => ${leaseSec})
+        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'
+          AND lease_until > clock_timestamp() RETURNING id`);
       return rowsOf(r).length > 0;
     },
 
@@ -114,6 +125,14 @@ export function createQueue(db: Db) {
           run_after = now() + make_interval(secs => ${backoffSec}),
           finished_at = CASE WHEN ${retry} AND attempts < max_attempts THEN NULL ELSE now() END,
           lease_until = NULL, error = ${error.slice(0, 1000)}
+        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'`);
+    },
+
+    /** Requeue without using up an attempt: the database failed, not the pull. */
+    async defer(id: number, workerId: string, afterSec: number, note: string) {
+      await db.execute(sql`
+        UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), lease_until = NULL,
+          run_after = now() + make_interval(secs => ${afterSec}), error = ${note.slice(0, 1000)}
         WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'`);
     },
 

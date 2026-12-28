@@ -85,6 +85,20 @@ function SettingsPage() {
       <SnapshotSettingsPanel offices={officeList} />
       <PayrollSettingsPanel />
       <DataChecksPanel />
+      {data && (
+        <Panel title="Open Dental requests" className="mb-3">
+          <p className="text-[13px]">
+            {data.effectiveSync.odIntervalSec > 0
+              ? `One request every ${data.effectiveSync.odIntervalSec} s per customer key`
+              : "No request spacing (local API)"}{" "}
+            · up to {data.effectiveSync.officeConcurrency} offices synchronized
+            at once · permissions beyond ApiReadAll{" "}
+            {data.effectiveSync.extraPermissions
+              ? "confirmed"
+              : "not confirmed (5 s minimum on the remote API)"}
+          </p>
+        </Panel>
+      )}
       <Panel title="Configuration manifest">
         {isLoading && <Skeleton className="h-40 w-full" />}
         <div className="overflow-x-auto">

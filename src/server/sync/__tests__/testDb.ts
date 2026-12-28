@@ -18,8 +18,12 @@ export const hasDb = !!process.env.DATABASE_URL;
 type Base = ReturnType<typeof neon<boolean, boolean>>;
 type QueryOpts = Record<string, unknown> | undefined;
 
-function scopedClient(base: Base, schemaName: string) {
-  const setPath = () => base.query(`SET LOCAL search_path TO "${schemaName}"`);
+function scopedClient(base: Base, schemaName: string, role?: string) {
+  // One statement, so results keep their positions.
+  const setPath = () =>
+    base.query(
+      `SELECT set_config('search_path', '"${schemaName}"', true)${role ? `, set_config('role', '${role}', true)` : ""}`,
+    );
   const query = (q: string, params?: unknown[], opts?: QueryOpts) => {
     const raw = base.query(q, params, opts as never);
     const thenable = {
@@ -56,7 +60,8 @@ function scopedClient(base: Base, schemaName: string) {
   return fn;
 }
 
-export async function createTestDb() {
+/** `through`: stop after that many migrations, like an installation before an upgrade. */
+export async function createTestDb(opts: { through?: number } = {}) {
   const url = process.env.DATABASE_URL as string;
   const base = neon(url);
   const name = `tm_test_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -65,7 +70,7 @@ export async function createTestDb() {
   const files = readdirSync(dir)
     .filter((f) => f.endsWith(".sql"))
     .sort();
-  for (const f of files) {
+  const apply = async (f: string) => {
     const text = readFileSync(join(dir, f), "utf8").replaceAll(
       '"public".',
       `"${name}".`,
@@ -77,12 +82,22 @@ export async function createTestDb() {
         base.query(stmt),
       ]);
     }
-  }
+  };
+  for (const f of files.slice(0, opts.through)) await apply(f);
   const client = scopedClient(base as unknown as Base, name);
   const db = drizzle(client as never, { schema }) as unknown as Db;
   return {
     db,
     name,
+    /** Apply the migrations left out by `through`. */
+    upgrade: async () => {
+      for (const f of files.slice(opts.through ?? files.length)) await apply(f);
+    },
+    /** The same schema through another database role. */
+    as: (role: string) =>
+      drizzle(scopedClient(base as unknown as Base, name, role) as never, {
+        schema,
+      }) as unknown as Db,
     raw: (q: string, params: unknown[] = []) =>
       base
         .transaction([

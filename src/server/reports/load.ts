@@ -1,9 +1,10 @@
 /** Read report inputs from stored rows of one published generation (no Open Dental calls). */
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { DATED_RESOURCES, type ReportInput } from "@/lib/reports/build";
 import type { Range } from "@/lib/reports/ranges";
 import type { Row } from "@/lib/reports/normalize";
 import type { SyncFinding } from "@/lib/syncTypes";
+import { databaseProblem } from "@/server/db/problem";
 import type { Db } from "@/server/sync/store";
 
 const rowsOf = <T>(r: unknown): T[] =>
@@ -68,6 +69,51 @@ export function availability(g: LiveGeneration): Record<string, boolean> {
 const list = (xs: Iterable<string | number>) =>
   [...new Set([...xs].map(String))].join(",");
 
+/** Rows per page of stored records; the database's HTTP reply is limited to 64 MB. */
+const RECORD_PAGE = 20_000;
+
+/**
+ * Every stored record of a generation matching `where`, in pages along the
+ * (generation, resource, key) index and returned in stored order. A page that
+ * is still too large is halved. Published rows never change, but retention may
+ * remove a superseded generation, so its presence is confirmed at the end.
+ */
+export async function readRecords(
+  db: Db,
+  g: { id: number; office: string },
+  where: SQL,
+  pageSize = RECORD_PAGE,
+): Promise<Array<{ resource: string; data: Row }>> {
+  type Stored = { id: string; resource: string; k: string; data: Row };
+  const out: Stored[] = [];
+  let limit = pageSize;
+  let after: Stored | null = null;
+  for (;;) {
+    let page: Stored[];
+    try {
+      page = rowsOf<Stored>(
+        await db.execute(sql`
+          SELECT id, resource, record_key AS k, data FROM od_records
+          WHERE generation_id = ${g.id} AND office = ${g.office}
+            AND (resource, record_key) > (${after?.resource ?? ""}, ${after?.k ?? ""}) AND (${where})
+          ORDER BY resource, record_key LIMIT ${limit}`),
+      );
+    } catch (e) {
+      if (databaseProblem(e)?.reason !== "too_large" || limit <= 1) throw e;
+      limit = Math.ceil(limit / 2);
+      continue;
+    }
+    for (const r of page) out.push(r);
+    if (page.length < limit) break;
+    after = page[page.length - 1];
+  }
+  if (!(await loadGeneration(db, g.office, g.id)))
+    throw new Error(
+      "The stored snapshot was replaced while it was being read.",
+    );
+  return out.sort((a, b) => Number(a.id) - Number(b.id));
+}
+
 export async function loadReportInput(
   db: Db,
   g: LiveGeneration,
@@ -76,18 +122,17 @@ export async function loadReportInput(
 ): Promise<ReportInput> {
   const dated = Object.keys(DATED_RESOURCES);
   const bounded = !!(range.from || range.to);
-  const r = await db.execute(sql`
-    SELECT resource, data FROM od_records
-    WHERE generation_id = ${g.id} AND office = ${g.office}
-      AND (
-        NOT (resource = ANY(string_to_array(${dated.join(",")}, ',')))
+  const records = await readRecords(
+    db,
+    g,
+    sql`NOT (resource = ANY(string_to_array(${dated.join(",")}, ',')))
         OR ${!bounded}::boolean
         OR (record_date IS NOT NULL
           AND record_date >= ${range.from ?? "0000-01-01"}
-          AND record_date <= ${range.to ?? "9999-12-31"})
-      )`);
+          AND record_date <= ${range.to ?? "9999-12-31"})`,
+  );
   const rows: Record<string, Row[]> = {};
-  for (const x of rowsOf<{ resource: string; data: Row }>(r)) {
+  for (const x of records) {
     rows[x.resource] ??= [];
     rows[x.resource].push(x.data);
   }

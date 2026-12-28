@@ -5,13 +5,20 @@ import { filterSections, type OfficeReport } from "@/lib/reports/build";
 import type { Row } from "@/lib/reports/normalize";
 import {
   buildProviderReport,
+  unavailableReport,
   type ProviderReport,
 } from "@/lib/reports/provider";
 import type { RangeRequest } from "@/lib/reports/ranges";
 import type { ReportMeta } from "@/lib/reports/types";
 import { readAr, type ArState } from "@/server/reports/ar";
-import { ledgerCoverage, readLedger } from "@/server/reports/ledger";
+import {
+  type LedgerCoverage,
+  ledgerCoverage,
+  readLedger,
+  sourceFreshness,
+} from "@/server/reports/ledger";
 import { availability, loadGeneration } from "@/server/reports/load";
+import { safeMessage } from "@/server/db/problem";
 import type { TaskQueue } from "@/server/reports/tasks";
 import { serveView } from "@/server/reports/views";
 import type { Db } from "@/server/sync/store";
@@ -29,6 +36,73 @@ async function providersOf(db: Db, genId: number): Promise<Row[]> {
   return rowsOf<{ data: Row }>(r).map((x) => x.data);
 }
 
+/** Provider report from ledger months; needs no snapshot except for provider names. */
+async function ledgerReport(
+  db: Db,
+  office: string,
+  cov: Extract<LedgerCoverage, { covered: true }>,
+  generationId: number | null,
+): Promise<ProviderReport> {
+  const { days, checks } = await readLedger(db, office, cov.range);
+  const r = buildProviderReport({
+    days,
+    checks,
+    providers: generationId ? await providersOf(db, generationId) : [],
+    range: cov.range,
+    source: "ledger",
+    sourceAt: cov.sourceAt,
+    warnings: [
+      ...cov.warnings,
+      ...(generationId
+        ? []
+        : [
+            "Provider names appear after this office's first snapshot; provider numbers are shown until then.",
+          ]),
+    ],
+  });
+  const f = cov.freshness;
+  if (f.state === "stale") return unavailableReport(r, f.reason as string);
+  return f.reason ? { ...r, warnings: [f.reason, ...r.warnings] } : r;
+}
+
+export type IndependentReport = {
+  providerReport: ProviderReport | null;
+  /** Why there is no provider report. */
+  ledgerReason: string | null;
+  arAging: ArState;
+};
+
+/** What an office can show before its first snapshot: the ledger and AR aging. */
+export async function independentReport(
+  db: Db,
+  opts: {
+    office: string;
+    range: { from: string | null; to: string | null };
+    today: string;
+    settings: ReportSettings;
+    tz: string;
+  },
+): Promise<IndependentReport> {
+  const [cov, arAging] = await Promise.all([
+    ledgerCoverage(
+      db,
+      opts.office,
+      opts.range,
+      opts.today,
+      opts.settings,
+      opts.tz,
+    ),
+    readAr(db, opts.office),
+  ]);
+  return {
+    providerReport: cov.covered
+      ? await ledgerReport(db, opts.office, cov, null)
+      : null,
+    ledgerReason: cov.covered ? null : cov.reason,
+    arAging,
+  };
+}
+
 export async function providerReportFor(
   db: Db,
   office: string,
@@ -36,21 +110,11 @@ export async function providerReportFor(
   findings: ReportMeta["findings"],
   today: string,
   s: ReportSettings,
+  tz?: string,
 ): Promise<ProviderReport> {
   const range = view.report.range;
-  const cov = await ledgerCoverage(db, office, range, today, s);
-  if (cov.covered) {
-    const { days, checks } = await readLedger(db, office, cov.range);
-    return buildProviderReport({
-      days,
-      checks,
-      providers: await providersOf(db, view.generationId),
-      range: cov.range,
-      source: "ledger",
-      sourceAt: cov.sourceAt,
-      warnings: cov.warnings,
-    });
-  }
+  const cov = await ledgerCoverage(db, office, range, today, s, tz);
+  if (cov.covered) return ledgerReport(db, office, cov, view.generationId);
   const adjWarnings = findings
     .filter((f) =>
       ["inactive_adjustments_skipped", "adjustment_scan_dropped"].includes(
@@ -58,7 +122,7 @@ export async function providerReportFor(
       ),
     )
     .map((f) => `Adjustment coverage: ${f.detail}`);
-  return {
+  const raw = {
     ...view.report.providerReport,
     warnings: [
       `Ledger not used: ${cov.reason}`,
@@ -67,6 +131,19 @@ export async function providerReportFor(
       ...view.report.providerReport.warnings,
     ],
   };
+  const to = !range.to || range.to > today ? today : range.to;
+  const g = await loadGeneration(db, office, view.generationId);
+  if (!g || !tz || (range.from && range.from > to)) return raw;
+  const from = range.from ?? "0001-01-01";
+  const f = sourceFreshness(
+    [{ at: g.startedAt, first: from, last: to }],
+    { from, to },
+    today,
+    tz,
+    "the stored snapshot",
+  );
+  if (f.state === "stale") return unavailableReport(raw, f.reason as string);
+  return f.reason ? { ...raw, warnings: [f.reason, ...raw.warnings] } : raw;
 }
 
 export type OfficeReportResponse = Partial<OfficeReport> & {
@@ -83,6 +160,7 @@ export async function officeReport(
     extended: boolean;
     settings: ReportSettings;
     tasks?: TaskQueue;
+    tz?: string;
   },
 ): Promise<OfficeReportResponse | null> {
   const view = await serveView(db, opts);
@@ -144,6 +222,7 @@ export async function officeReport(
     g.findings,
     opts.today,
     opts.settings,
+    opts.tz,
   );
   const ar = await readAr(db, opts.office);
   const full = {
@@ -269,7 +348,7 @@ export async function overviewOffice(
       state: "error",
       complete: null,
       warnings: [],
-      error: (e as Error).message,
+      error: safeMessage(e),
       patients: null,
       booked: null,
       completedProduction: null,

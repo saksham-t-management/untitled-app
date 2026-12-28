@@ -303,6 +303,29 @@ export const odSyncState = pgTable("od_sync_state", {
     .defaultNow(),
 });
 
+/** Request spacing and cooldown per Open Dental customer key (one-way hash only). */
+export const odRequestPace = pgTable("od_request_pace", {
+  keyHash: text("key_hash").primaryKey(),
+  nextAt: timestamp("next_at", { withTimezone: true }).notNull(),
+  cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+});
+
+/** Change filters an office's Open Dental rejected; not sent again until retried. */
+export const odFilterRejections = pgTable(
+  "od_filter_rejections",
+  {
+    office: text("office").notNull(),
+    resource: text("resource").notNull(),
+    filter: text("filter").notNull(),
+    /** What works instead: every row paged, or one request per patient. */
+    mode: text("mode").$type<"unfiltered" | "patient">(),
+    rejectedAt: timestamp("rejected_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.office, t.resource] })],
+);
+
 /** Authoritative daily/provider ledger from read-only ShortQuery (by office, day, provider). */
 export const odLedgerDaily = pgTable(
   "od_ledger_daily",

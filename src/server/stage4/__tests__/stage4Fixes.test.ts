@@ -359,7 +359,13 @@ describe.skipIf(!hasDb)("Stage 4 review regressions", () => {
     const deps = depsFor([A]);
     // Every retained month was fetched moments ago, so none is due on its own.
     for (const m of retainedMonths("2026-12-01", rs.ledgerRetainYears))
-      await storeLedgerMonth(tdb.db, A.slug, m, { days: [], checks: [] });
+      await storeLedgerMonth(
+        tdb.db,
+        A.slug,
+        m,
+        { days: [], checks: [] },
+        et("2026-12-01 04:30"),
+      );
     const fetchedAt = async (m: string) =>
       (await ledgerMonths(tdb.db, A.slug)).find((x) => x.month === m)
         ?.fetched_at;
@@ -384,7 +390,7 @@ describe.skipIf(!hasDb)("Stage 4 review regressions", () => {
       clientFor(deps, A),
       A.slug,
       "2026-12-01",
-      new Date(),
+      clock.t,
       rs,
       { months: ["2026-11"] },
     );

@@ -3,6 +3,7 @@
  * snapshots) and saved cutoff sheets. Never calls Open Dental.
  */
 import { sql } from "drizzle-orm";
+import { practiceToday } from "@/lib/dates";
 import { REPORTING_OFFICES, type Office } from "@/lib/offices";
 import type { ReportSettings } from "@/lib/reportSettings";
 import {
@@ -16,8 +17,18 @@ import {
   type SnapshotSheet,
   validateSnapshotSettings,
 } from "@/lib/stage4/snapshot";
-import { monthBounds, monthOf, priorYearDate } from "@/lib/stage4/time";
-import { ledgerCoverage, readLedger } from "@/server/reports/ledger";
+import {
+  monthBounds,
+  monthOf,
+  practiceClock,
+  priorYearDate,
+} from "@/lib/stage4/time";
+import {
+  type Freshness,
+  ledgerCoverage,
+  readLedger,
+  sourceFreshness,
+} from "@/server/reports/ledger";
 import { loadGeneration } from "@/server/reports/load";
 import { providerReportFor } from "@/server/reports/serve";
 import { serveView } from "@/server/reports/views";
@@ -105,9 +116,10 @@ export type Financials = {
   source: "ledger" | "raw" | "none";
   sourceAt: string | null;
   notices: string[];
+  /** How recent the source is for the range; null when there is no source. */
+  freshness: Freshness | null;
 };
 
-/** Production = provider-report Tot Prod; collections = patient splits + insurance checks by CheckDate. */
 /**
  * Completed production across the whole month (including later-dated completed
  * entries), as the original Projected column uses. Ledger months are fetched
@@ -129,14 +141,29 @@ async function wholeMonthProduction(
   );
 }
 
+/**
+ * Production = provider-report Tot Prod; collections = patient splits + insurance
+ * checks by CheckDate. A source read before the range began gives no figures; one
+ * read during it keeps its figures with a notice.
+ */
 export async function officeFinancials(
   db: Db,
   office: string,
   range: { from: string; to: string },
   today: string,
   rs: ReportSettings,
+  tz: string,
 ): Promise<Financials> {
-  const cov = await ledgerCoverage(db, office, range, today, rs);
+  const cov = await ledgerCoverage(db, office, range, today, rs, tz);
+  if (cov.covered && cov.freshness.state === "stale")
+    return {
+      production: null,
+      collections: null,
+      source: "ledger",
+      sourceAt: cov.sourceAt,
+      notices: [cov.freshness.reason as string, ...cov.warnings],
+      freshness: cov.freshness,
+    };
   if (cov.covered) {
     const { days, checks } = await readLedger(db, office, cov.range);
     let prod = 0;
@@ -151,7 +178,11 @@ export async function officeFinancials(
       collections: round2(pt + chk),
       source: "ledger",
       sourceAt: cov.sourceAt,
-      notices: cov.warnings,
+      notices: [
+        ...(cov.freshness.reason ? [cov.freshness.reason] : []),
+        ...cov.warnings,
+      ],
+      freshness: cov.freshness,
     };
   }
   const live = await loadGeneration(db, office);
@@ -162,6 +193,7 @@ export async function officeFinancials(
       source: "none",
       sourceAt: null,
       notices: [`No ledger (${cov.reason}) and no stored snapshot.`],
+      freshness: null,
     };
   const view = await serveView(db, {
     office,
@@ -175,6 +207,7 @@ export async function officeFinancials(
       source: "none",
       sourceAt: null,
       notices: ["No stored snapshot."],
+      freshness: null,
     };
   const pr = await providerReportFor(
     db,
@@ -183,15 +216,31 @@ export async function officeFinancials(
     live.findings,
     today,
     rs,
+    tz,
+  );
+  // A stale view may still come from an older generation than the live one.
+  const startedAt =
+    view.generationId === live.id
+      ? live.startedAt
+      : ((await loadGeneration(db, office, view.generationId))?.startedAt ??
+        live.startedAt);
+  const freshness = sourceFreshness(
+    [{ at: startedAt, first: range.from, last: range.to }],
+    range,
+    today,
+    tz,
+    "the stored snapshot",
   );
   return {
     production: pr.totals.totProd,
     collections: pr.practiceCollections,
     source: pr.source,
-    sourceAt: pr.source === "ledger" ? pr.sourceAt : live.startedAt,
+    sourceAt: pr.source === "ledger" ? pr.sourceAt : startedAt,
+    freshness,
     notices: [
+      ...(freshness.reason ? [freshness.reason] : []),
       `Raw-data fallback (ledger: ${cov.reason})`,
-      ...(pr.practiceCollections === null
+      ...(pr.practiceCollections === null && freshness.state !== "stale"
         ? [
             "Practice collections unavailable: insurance checks by CheckDate are only in the ledger.",
           ]
@@ -217,6 +266,23 @@ export type SheetInputs = {
     { reasons: string[]; remedies: string[]; notices: string[] }
   >;
   mode?: SnapshotSheet["mode"];
+};
+
+const LATE_MIN = 60;
+
+/** Today's source is only as good as its age: this many minutes, or two refresh intervals. */
+const lateToday = (
+  at: string | null,
+  i: SheetInputs,
+  intervalMin: number,
+): boolean => {
+  const now = i.now ?? new Date();
+  return (
+    !!at &&
+    i.date === i.today &&
+    practiceToday(now, i.tz) === i.today &&
+    now.getTime() - Date.parse(at) > Math.max(LATE_MIN, 2 * intervalMin) * 60000
+  );
 };
 
 export async function officeRow(
@@ -273,6 +339,7 @@ export async function officeRow(
     { from: monthBounds(month).first, to: i.date },
     i.today,
     i.rs,
+    i.tz,
   );
   const day = await officeFinancials(
     i.db,
@@ -280,7 +347,12 @@ export async function officeRow(
     { from: i.date, to: i.date },
     i.today,
     i.rs,
+    i.tz,
   );
+  const at = (iso: string) => {
+    const c = practiceClock(new Date(iso), i.tz);
+    return `${c.date} ${c.hhmm}`;
+  };
   const reasons = [...(i.capture?.[o.slug]?.reasons ?? [])];
   const notices = [
     ...base.notices,
@@ -298,6 +370,20 @@ export async function officeRow(
     financialSource: mtd.source,
     sourceTimes: { ...base.sourceTimes, financial: mtd.sourceAt },
   };
+  if (day.freshness?.state === "stale")
+    reasons.push(
+      `Figures for ${i.date} are unavailable. ${day.freshness.reason}`,
+    );
+  if (mtd.freshness?.reason && mtd.production !== null)
+    reasons.push(`Month-to-date is partial. ${mtd.freshness.reason}`);
+  else if (
+    mtd.source === "ledger" &&
+    mtd.sourceAt &&
+    lateToday(mtd.sourceAt, i, i.rs.ledgerCurrentMin)
+  )
+    reasons.push(
+      `Financial figures were last read ${at(mtd.sourceAt)} practice time; later activity today is not included.`,
+    );
   if (mtd.source === "raw")
     reasons.push(
       "Financial figures use raw synced data, not the complete ledger.",
@@ -310,10 +396,34 @@ export async function officeRow(
   const np = await readCache(i.db, "np", o.slug, month);
   if (np?.fetchedAt) {
     const days = await readNewPatientDays(i.db, o.slug, month);
-    row.mtdNewPatients = Object.entries(days)
-      .filter(([d]) => d <= i.date)
-      .reduce((s, [, n]) => s + n, 0);
     row.sourceTimes.newPatients = np.fetchedAt;
+    // The count stops at the day it was queried through, whenever it was stored.
+    const read = practiceToday(new Date(np.fetchedAt), i.tz);
+    const through = String(
+      (np.data as { through?: string } | null)?.through ?? read,
+    );
+    const upTo = through < read ? through : read;
+    if (upTo < monthBounds(month).first)
+      reasons.push(
+        `New-patient count is unavailable: last read ${at(np.fetchedAt)} practice time, before the month began.`,
+      );
+    else {
+      row.mtdNewPatients = Object.entries(days)
+        .filter(([d]) => d <= i.date)
+        .reduce((s, [, n]) => s + n, 0);
+      if (upTo < i.date)
+        reasons.push(
+          `New patients are counted through ${upTo} only (last read ${at(np.fetchedAt)} practice time).`,
+        );
+      else if (upTo === i.date && i.date < i.today)
+        reasons.push(
+          `New patients were last read ${at(np.fetchedAt)} practice time, before ${i.date} ended.`,
+        );
+      else if (lateToday(np.fetchedAt, i, LATE_MIN))
+        reasons.push(
+          `New patients were last read ${at(np.fetchedAt)} practice time.`,
+        );
+    }
     if (np.status !== "ok")
       notices.push(
         `Latest new-patient refresh failed (${np.error}); showing the last successful count.`,
@@ -330,9 +440,31 @@ export async function officeRow(
       ? Number((sc.data as { net?: number })?.net)
       : null;
     const whole = await wholeMonthProduction(i.db, o.slug, month, mtd, i.rs);
-    if (net !== null && Number.isFinite(net) && whole !== null) {
-      row.projected = round2(whole + net);
-      row.sourceTimes.scheduled = sc?.fetchedAt ?? null;
+    row.sourceTimes.scheduled = sc?.fetchedAt ?? null;
+    if (
+      net !== null &&
+      Number.isFinite(net) &&
+      whole !== null &&
+      sc?.fetchedAt &&
+      mtd.freshness
+    ) {
+      // Work moves from scheduled to completed: both parts must be from one day.
+      const scheduledDay = practiceToday(new Date(sc.fetchedAt), i.tz);
+      if (scheduledDay !== mtd.freshness.sourceDay)
+        reasons.push(
+          `Projected production is unavailable: completed work was read ${mtd.freshness.sourceDay} but scheduled work ${scheduledDay}.`,
+        );
+      else {
+        row.projected = round2(whole + net);
+        if (scheduledDay < i.date)
+          reasons.push(
+            `Projected production is the last known figure, from ${at(sc.fetchedAt)} practice time.`,
+          );
+        else if (lateToday(sc.fetchedAt, i, LATE_MIN))
+          reasons.push(
+            `Scheduled production was last read ${at(sc.fetchedAt)} practice time.`,
+          );
+      }
     } else
       reasons.push(
         `Projected production unavailable${sc?.error ? ` (${sc.error})` : ""}.`,

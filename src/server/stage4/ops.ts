@@ -1,4 +1,5 @@
 /** Stage 4 operations lane: per-minute scheduling, then a durable job drain. */
+import { databaseProblem, logMessage, safeMessage } from "@/server/db/problem";
 import { advanceChecks, runDataCheck } from "@/server/stage4/checks";
 import { advanceCutoffs, runCapture } from "@/server/stage4/cutoff";
 import type { OpsDeps } from "@/server/stage4/deps";
@@ -12,7 +13,7 @@ export async function scheduleOps(deps: OpsDeps) {
     try {
       actions.push(...(await f()));
     } catch (e) {
-      deps.log?.(`[ops] ${name} failed: ${(e as Error).message}`);
+      deps.log?.(`[ops] ${name} failed: ${logMessage(e)}`);
       actions.push(`error:${name}`);
     }
   };
@@ -82,14 +83,19 @@ export async function drainOps(deps: OpsDeps, maxJobs = 25) {
           skipped: "unknown kind",
         });
     } catch (e) {
-      deps.log?.(`[ops] ${t.kind} ${t.office} failed: ${(e as Error).message}`);
-      await deps.ops
-        .fail(t.id, deps.workerId, (e as Error).message, 120)
-        .catch(() => undefined);
+      deps.log?.(`[ops] ${t.kind} ${t.office} failed: ${logMessage(e)}`);
+      if (databaseProblem(e)?.shared)
+        await deps.ops
+          .defer(t.id, deps.workerId, 60, { deferred: safeMessage(e) })
+          .catch(() => undefined);
+      else
+        await deps.ops
+          .fail(t.id, deps.workerId, safeMessage(e), 120)
+          .catch(() => undefined);
       results.push({
         kind: t.kind,
         key: t.office,
-        outcome: { error: (e as Error).message },
+        outcome: { error: safeMessage(e) },
       });
     } finally {
       clearInterval(hb);

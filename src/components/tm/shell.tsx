@@ -446,6 +446,13 @@ export function TmShell({
             </button>
           </p>
         )}
+        {sync.data?.database && (
+          <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs">
+            {sync.data.database.message} Open Dental updates are paused for all
+            offices and resume on their own once it is fixed. Saved snapshots
+            remain available.
+          </p>
+        )}
         {locs?.dbError && (
           <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs">
             {locs.dbError}

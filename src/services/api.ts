@@ -1,3 +1,4 @@
+import { databaseProblem, logMessage } from "@/server/db/problem";
 import { createServerOnlyFn } from "@tanstack/react-start";
 
 const json = (status: number, body: unknown) =>
@@ -41,11 +42,21 @@ export const handleHealth = createServerOnlyFn(async (request: Request) => {
   );
   const { report } = getConfig();
   let db = "unknown";
+  let ref: string | undefined;
   try {
     const { getDb } = await import("@/lib/db");
     const { sql } = await import("drizzle-orm");
-    await (await getDb()).execute(sql`select 1`);
-    db = "ok";
+    const conn = await getDb();
+    await conn.execute(sql`select 1`);
+    const { readinessProblem } = await import("@/server/db/readiness");
+    const p = await readinessProblem(
+      conn as unknown as import("@/server/sync/store").Db,
+    );
+    db = p ? "not ready" : "ok";
+    if (p) {
+      console.error(`[db] health check ${p.logLine}`);
+      ref = p.ref;
+    }
   } catch {
     db = "unavailable";
   }
@@ -54,6 +65,7 @@ export const handleHealth = createServerOnlyFn(async (request: Request) => {
   const body: Record<string, unknown> = {
     status: healthy ? "ok" : "degraded",
     database: db,
+    databaseRef: ref,
     time: new Date().toISOString(),
     build: await buildInfo(report.timezone),
   };
@@ -104,9 +116,10 @@ export const handleAuthReplaced = createServerOnlyFn(
 );
 
 const dbFailure = (e: unknown) => {
-  console.error("[db]", (e as Error).message);
+  console.error("[db]", logMessage(e));
   return json(500, {
     error: "Database unavailable; this is not the same as having no snapshot.",
+    ref: databaseProblem(e)?.ref,
   });
 };
 
@@ -194,9 +207,20 @@ export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
               : current.lastError
                 ? `No snapshot yet; last attempt failed: ${current.lastError}`
                 : "No snapshot yet; the first pull has not run.";
+      // The ledger and AR aging do not depend on the snapshot.
+      const ctx = await reportContext(url);
+      if ("error" in ctx.req) return json(400, { error: ctx.req.error });
+      const { independentReport } = await import("@/server/reports/serve");
       return json(503, {
         error: "No snapshot",
         reason,
+        independent: await independentReport(ctx.deps.db, {
+          office: slug,
+          range: ctx.req.range,
+          today: ctx.today,
+          settings: ctx.deps.report,
+          tz: ctx.deps.tz,
+        }),
         status: current,
         refresh,
       });
@@ -211,6 +235,7 @@ export const handleSnapshot = createServerOnlyFn(async (request: Request) => {
       extended: ctx.extended,
       settings: ctx.deps.report,
       tasks: ctx.deps.tasks,
+      tz: ctx.deps.tz,
     });
     return json(200, { status: current, ...detail, ...report, refresh });
   } catch (e) {

@@ -6,7 +6,8 @@
 import { sql } from "drizzle-orm";
 import type { Office } from "@/lib/offices";
 import { addDays, monthOf, practiceClock } from "@/lib/stage4/time";
-import { OdError } from "@/server/od/client";
+import { mustStop } from "@/server/db/problem";
+import { LANE } from "@/server/od/pacing";
 import {
   fetchLedgerMonth,
   ledgerMonths,
@@ -220,17 +221,18 @@ export async function advanceCutoffs(deps: OpsDeps) {
  * sheet still only reads figures through the reporting date.
  */
 async function refreshOfficeAtCutoff(deps: OpsDeps, o: Office, date: string) {
-  const client = clientFor(deps, o);
+  const client = clientFor(deps, o, undefined, LANE.cutoff);
   const month = monthOf(date);
   const today = practiceClock(nowOf(deps), deps.tz).date;
   const through = today > date ? today : date;
+  const startedAt = nowOf(deps);
   const data = await fetchLedgerMonth(
     client,
     month,
     through,
     deps.report.ledgerMaxPages,
   );
-  await storeLedgerMonth(deps.db, o.slug, month, data);
+  await storeLedgerMonth(deps.db, o.slug, month, data, startedAt);
   const np = await refreshNewPatients(
     deps.db,
     client,
@@ -238,6 +240,7 @@ async function refreshOfficeAtCutoff(deps: OpsDeps, o: Office, date: string) {
     [month],
     through,
     deps.report,
+    () => nowOf(deps),
   );
   if (np.failed.length) throw new Error("new-patient recount failed");
   const sc = await refreshScheduled(
@@ -246,6 +249,7 @@ async function refreshOfficeAtCutoff(deps: OpsDeps, o: Office, date: string) {
     o.slug,
     month,
     deps.report,
+    () => nowOf(deps),
   );
   if (!sc.ok) throw new Error(`scheduled production failed: ${sc.error}`);
 }
@@ -278,9 +282,11 @@ export async function runCapture(
   const capture: Record<string, OfficeCapture> = {
     ...(row.notes.capture ?? {}),
   };
-  for (const o of configured(deps)) {
+  // Offices are read side by side: paced requests of one key must not use up the
+  // retry window of the others.
+  const captureOffice = async (o: Office) => {
     const prev = capture[o.slug];
-    if (prev?.ok) continue;
+    if (prev?.ok) return;
     try {
       await refreshOfficeAtCutoff(deps, o, date);
       capture[o.slug] = {
@@ -289,7 +295,7 @@ export async function runCapture(
         attempts: (prev?.attempts ?? 0) + 1,
       };
     } catch (e) {
-      if (e instanceof OdError && e.kind === "cancelled") throw e;
+      if (mustStop(e)) throw e;
       capture[o.slug] = {
         ok: false,
         at: nowOf(deps).toISOString(),
@@ -297,7 +303,9 @@ export async function runCapture(
         error: (e as Error).message.slice(0, 300),
       };
     }
-  }
+  };
+  for (const r of await Promise.allSettled(configured(deps).map(captureOffice)))
+    if (r.status === "rejected") throw r.reason;
   await deps.db.execute(sql`
     UPDATE snapshot_cutoffs SET attempts = attempts + 1, notes = jsonb_set(notes, '{capture}', ${JSON.stringify(capture)}::jsonb), updated_at = now()
     WHERE report_date = ${date}`);

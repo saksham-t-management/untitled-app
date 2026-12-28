@@ -16,6 +16,12 @@ export const isPreviousError = (
   active: boolean,
 ) => !!errorAt && (active || (!!attemptAt && attemptAt > errorAt));
 
+/** Errors stored before database causes were classified hold raw SQL. */
+const shownError = (m: string | null | undefined) =>
+  m && /Failed query:/.test(m)
+    ? "Database problem during this attempt (not an Open Dental error)."
+    : (m ?? null);
+
 /** Throws on database failure — callers must not turn that into "no snapshot". */
 export const collectStatuses = createServerOnlyFn(
   async (): Promise<OfficeSyncStatus[]> => {
@@ -87,7 +93,7 @@ export const collectStatuses = createServerOnlyFn(
         jobMode: job?.payload?.mode ?? null,
         lastSuccessAt: lastSuccess,
         lastAttemptAt: iso(st?.last_attempt_at),
-        lastError: failed ? (st?.last_error ?? null) : null,
+        lastError: failed ? shownError(st?.last_error) : null,
         lastErrorAt: failed ? lastErrAt : null,
         lastErrorPrevious:
           failed && isPreviousError(lastErrAt, iso(st?.last_attempt_at), !!job),

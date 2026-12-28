@@ -19,13 +19,14 @@ import {
   addDays,
   addMonths,
   daysBetween,
+  DEFAULT_TZ,
   monthOf,
   practiceClock,
   zonedInstant,
 } from "@/lib/stage4/time";
 import { ledgerMonths, monthsBetween } from "@/server/reports/ledger";
 import { loadGeneration } from "@/server/reports/load";
-import { providerReportFor } from "@/server/reports/serve";
+import { independentReport, providerReportFor } from "@/server/reports/serve";
 import { serveView } from "@/server/reports/views";
 import { nowOf, type OpsDeps } from "@/server/stage4/deps";
 import {
@@ -59,6 +60,7 @@ export async function buildPayrollReport(opts: {
   period: PayrollPeriod;
   today: string;
   rs: ReportSettings;
+  tz?: string;
   now?: Date;
 }): Promise<PayrollReport> {
   const range = { from: opts.period.from, to: opts.period.to };
@@ -90,7 +92,34 @@ export async function buildPayrollReport(opts: {
     }
     const live = await loadGeneration(opts.db, o.slug);
     if (!live) {
-      out.push({ ...base, reason: "No stored snapshot yet." });
+      const { providerReport: r, ledgerReason } = await independentReport(
+        opts.db,
+        {
+          office: o.slug,
+          range,
+          today: opts.today,
+          settings: opts.rs,
+          tz: opts.tz ?? DEFAULT_TZ,
+        },
+      );
+      out.push(
+        r
+          ? {
+              ...base,
+              available: true,
+              source: r.source,
+              sourceAt: r.sourceAt,
+              warnings: r.warnings,
+              rows: r.rows,
+              totals: r.totals,
+              daily: r.daily as PayrollOffice["daily"],
+            }
+          : {
+              ...base,
+              reason: "No stored snapshot yet.",
+              warnings: ledgerReason ? [ledgerReason] : [],
+            },
+      );
       continue;
     }
     const view = await serveView(opts.db, {
@@ -109,6 +138,7 @@ export async function buildPayrollReport(opts: {
       live.findings,
       opts.today,
       opts.rs,
+      opts.tz,
     );
     out.push({
       ...base,

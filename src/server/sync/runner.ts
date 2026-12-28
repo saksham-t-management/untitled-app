@@ -6,7 +6,15 @@ import {
   runIncrementalSync,
   type SyncResult,
 } from "@/server/sync/engine";
-import { type Queue, PRIORITY, type SyncMode } from "@/server/sync/queue";
+import { randomUUID } from "node:crypto";
+import { databaseProblem, safeMessage } from "@/server/db/problem";
+import { LANE, pacerFor } from "@/server/od/pacing";
+import {
+  type JobRow,
+  type Queue,
+  PRIORITY,
+  type SyncMode,
+} from "@/server/sync/queue";
 import type { SyncStore } from "@/server/sync/store";
 import { sql } from "drizzle-orm";
 
@@ -96,6 +104,9 @@ async function runJob(
   office: Office,
   mode: SyncMode,
   signal: AbortSignal,
+  lease: { jobId: number; workerId: string },
+  /** Throws once the lease is gone: a new pull would fail the new owner's. */
+  assertHeld: () => Promise<void>,
 ): Promise<SyncResult> {
   if (!office.credentials) throw new Error("Office has no credentials");
   const client = new OdClient({
@@ -108,6 +119,8 @@ async function runJob(
     retries: deps.settings.odRetries,
     concurrency: deps.settings.odConcurrency,
     signal,
+    pacer: pacerFor(deps.store.db, deps.settings.odIntervalSec),
+    lane: LANE.sync,
   });
   const ctx = {
     office: office.slug,
@@ -117,6 +130,7 @@ async function runJob(
     tz: deps.tz,
     now: deps.now,
     signal,
+    lease,
     sleep: deps.sleep,
     log: deps.log,
   };
@@ -127,6 +141,7 @@ async function runJob(
     const live = await deps.store.live(office.slug);
     resolved = !live ? "full" : dueInfo(st, deps.settings, now).mode;
   }
+  await assertHeld();
   await deps.store.markAttempt(office.slug, resolved);
   let res =
     resolved === "full"
@@ -141,91 +156,145 @@ async function runJob(
     deps.log?.(
       `[sync] ${office.slug}: incremental needs a full rebuild; running full`,
     );
+    await assertHeld();
     await deps.store.markAttempt(office.slug, "full");
     res = await runFullSync(ctx);
   }
   return res;
 }
 
-/** Drain the queue one job at a time. Each office's failure is isolated. */
-export async function drain(deps: RunnerDeps, maxJobs = 100) {
-  const results: Array<{ office: string | null; status: string }> = [];
-  await deps.queue.recover();
-  for (let n = 0; n < maxJobs; n++) {
-    const job = await deps.queue.claim(deps.workerId, deps.settings.leaseSec);
-    if (!job) break;
-    const office = deps.offices.find((o) => o.slug === job.office);
-    if (!office || office.status !== "configured") {
-      await deps.queue.fail(
-        job.id,
-        deps.workerId,
-        "Office is not configured",
-        false,
-        0,
-      );
-      results.push({ office: job.office, status: "skipped" });
-      continue;
-    }
-    const ctrl = new AbortController();
-    const hb = setInterval(
-      async () => {
-        const ok = await deps.queue
-          .heartbeat(job.id, deps.workerId, deps.settings.leaseSec)
-          .catch(() => false);
-        if (!ok) ctrl.abort();
-      },
-      Math.max(1000, (deps.settings.leaseSec * 1000) / 3),
-    );
-    try {
-      const res = await runJob(
-        deps,
-        office,
-        job.payload.mode ?? "auto",
-        ctrl.signal,
-      );
-      const summary = {
-        status: res.status,
-        mode: res.mode,
-        generationId: res.generationId,
-        findings: res.findings.length,
-        error: res.error ?? null,
-      };
-      if (res.status === "published" || res.status === "stale") {
-        await deps.store.markResult(office.slug, { ok: true, mode: res.mode });
-        await deps.store
-          .retention(office.slug, deps.settings.keepGenerations)
-          .catch(() => undefined);
-        await deps.queue.complete(job.id, deps.workerId, summary);
-        if (res.status === "published")
-          await deps.onPublished?.(office.slug).catch(() => undefined);
-      } else {
-        await deps.store.markResult(office.slug, {
-          ok: false,
-          error: res.error ?? res.status,
-          verified: res.verified,
-        });
-        // Rejected pulls are deliberate decisions; don't hammer the API with retries.
-        await deps.queue.fail(
-          job.id,
-          deps.workerId,
-          res.error ?? res.status,
-          res.status === "failed",
-          300,
-        );
-      }
-      results.push({ office: office.slug, status: res.status });
-    } catch (e) {
-      const msg = (e as Error).message;
-      await deps.store
-        .markResult(office.slug, { ok: false, error: msg })
-        .catch(() => undefined);
-      await deps.queue
-        .fail(job.id, deps.workerId, msg, true, 300)
-        .catch(() => undefined);
-      results.push({ office: office.slug, status: "error" });
-    } finally {
-      clearInterval(hb);
-    }
+type DrainResult = { office: string | null; status: string };
+
+async function runClaimed(
+  deps: RunnerDeps,
+  job: JobRow,
+  owner: string,
+): Promise<DrainResult> {
+  const { leaseSec } = deps.settings;
+  const office = deps.offices.find((o) => o.slug === job.office);
+  if (!office || office.status !== "configured") {
+    await deps.queue.fail(job.id, owner, "Office is not configured", false, 0);
+    return { office: job.office, status: "skipped" };
   }
+  const ctrl = new AbortController();
+  const held = async () => {
+    const ok =
+      !ctrl.signal.aborted &&
+      (await deps.queue.heartbeat(job.id, owner, leaseSec));
+    if (!ok) ctrl.abort();
+    return ok;
+  };
+  let renewedAt = Date.now();
+  const hb = setInterval(
+    async () => {
+      const at = Date.now();
+      try {
+        if (await held()) renewedAt = at;
+      } catch {
+        // A brief database error is not a lost lease until the lease runs out.
+        if (Date.now() - renewedAt >= leaseSec * 1000) ctrl.abort();
+      }
+    },
+    Math.max(1000, (leaseSec * 1000) / 3),
+  );
+  // The new owner's state is not ours to touch once the lease is gone.
+  const deferred = async (e: unknown) => {
+    const p = databaseProblem(e);
+    if (!p) return false;
+    deps.log?.(`[db] sync office=${office.slug} ${p.logLine}`);
+    if (!p.shared) return false;
+    await deps.queue.defer(job.id, owner, 60, p.message).catch(() => undefined);
+    return true;
+  };
+  const lost = async () => !(await held().catch(() => false));
+  try {
+    const res = await runJob(
+      deps,
+      office,
+      job.payload.mode ?? "auto",
+      ctrl.signal,
+      { jobId: job.id, workerId: owner },
+      async () => {
+        if (!(await held())) throw new Error("Sync lease lost");
+      },
+    );
+    const summary = {
+      status: res.status,
+      mode: res.mode,
+      generationId: res.generationId,
+      findings: res.findings.length,
+      error: res.error ?? null,
+    };
+    if (res.status === "published" || res.status === "stale") {
+      await deps.store.markResult(office.slug, { ok: true, mode: res.mode });
+      await deps.store
+        .retention(office.slug, deps.settings.keepGenerations)
+        .catch(() => undefined);
+      await deps.queue.complete(job.id, owner, summary);
+      if (res.status === "published")
+        await deps.onPublished?.(office.slug).catch(() => undefined);
+      return { office: office.slug, status: res.status };
+    }
+    if (res.database && (await deferred(res.database)))
+      return { office: office.slug, status: "deferred" };
+    if (await lost()) return { office: office.slug, status: "lost" };
+    await deps.store.markResult(office.slug, {
+      ok: false,
+      error: res.error ?? res.status,
+      verified: res.verified,
+    });
+    // Rejected pulls are deliberate decisions; don't hammer the API with retries.
+    await deps.queue.fail(
+      job.id,
+      owner,
+      res.error ?? res.status,
+      res.status === "failed",
+      300,
+    );
+    return { office: office.slug, status: res.status };
+  } catch (e) {
+    if (await deferred(e)) return { office: office.slug, status: "deferred" };
+    if (await lost()) return { office: office.slug, status: "lost" };
+    const msg = safeMessage(e);
+    await deps.store
+      .markResult(office.slug, { ok: false, error: msg })
+      .catch(() => undefined);
+    await deps.queue.fail(job.id, owner, msg, true, 300).catch(() => undefined);
+    return { office: office.slug, status: "error" };
+  } finally {
+    clearInterval(hb);
+  }
+}
+
+/**
+ * Drain the queue with up to `officeConcurrency` offices at once. The database
+ * claim enforces that limit across processes and overlapping drains; a lane
+ * that finds no free place just ends. Results are in claim order.
+ */
+export async function drain(deps: RunnerDeps, maxJobs = 100) {
+  const results: DrainResult[] = [];
+  await deps.queue.recover();
+  let started = 0;
+  const lane = async () => {
+    while (started < maxJobs) {
+      started++;
+      // Unique per claim, so a reclaimed job never matches its previous run.
+      const owner = `${deps.workerId}#${randomUUID().slice(0, 8)}`;
+      const job = await deps.queue.claim(
+        owner,
+        deps.settings.leaseSec,
+        deps.settings.officeConcurrency,
+      );
+      if (!job) return;
+      const result: DrainResult = { office: job.office, status: "running" };
+      results.push(result);
+      Object.assign(result, await runClaimed(deps, job, owner));
+    }
+  };
+  const lanes = await Promise.allSettled(
+    Array.from({ length: deps.settings.officeConcurrency }, lane),
+  );
+  const failed = lanes.find((l) => l.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
   return results;
 }
