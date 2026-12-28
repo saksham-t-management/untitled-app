@@ -385,12 +385,14 @@ export function createSyncStore(db: Db) {
     async referencedPatientsMissing(
       gen: number,
       limit: number,
+      except: number[] = [],
     ): Promise<number[]> {
       const r = await db.execute(sql`
         SELECT DISTINCT x.pat_num AS p FROM od_records x
         WHERE x.generation_id = ${gen} AND x.resource <> 'patients' AND x.pat_num IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM od_records p WHERE p.generation_id = ${gen}
             AND p.resource = 'patients' AND p.pat_num = x.pat_num)
+          AND NOT (x.pat_num = ANY(string_to_array(${except.join(",")}, ',')::bigint[]))
         ORDER BY 1 LIMIT ${limit}`);
       return rowsOf<{ p: string | number }>(r).map((x) => Number(x.p));
     },

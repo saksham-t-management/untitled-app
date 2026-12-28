@@ -12,6 +12,13 @@ type IntSpec = {
 export const SYNC_INT_SETTINGS = {
   odTimeoutMs: { env: "OD_TIMEOUT_MS", def: 30000, min: 1000, max: 300000 },
   odRetries: { env: "OD_RETRIES", def: 3, min: 0, max: 10 },
+  odPageLimit: {
+    env: "OD_PAGE_LIMIT",
+    def: 1000,
+    min: 100,
+    max: 1000,
+    whole: true,
+  },
   odConcurrency: { env: "OD_CONCURRENCY", def: 4, min: 1, max: 4 },
   odIntervalSec: {
     env: "OD_REQUEST_INTERVAL_SECONDS",

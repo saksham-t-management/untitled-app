@@ -136,6 +136,26 @@ describe("ledger queries (synthetic ShortQuery)", () => {
     ).rejects.toBeInstanceOf(TruncatedError);
   });
 
+  it("accepts offices that return 1,000 rows per page, and AR pages of 100", async () => {
+    const rows = Array.from({ length: 1150 }, (_, i) => ({ p: i }));
+    const seen: number[] = [];
+    const paged =
+      (size: number): FetchLike =>
+      async (url) => {
+        const off = Number(new URL(url).searchParams.get("Offset"));
+        seen.push(off);
+        return Response.json(
+          rows.slice(off, off + size).map((r) => ({ PatNum: r.p })),
+        );
+      };
+    expect(
+      await shortQueryAll(client(paged(1000)), "SELECT p FROM t", 5),
+    ).toHaveLength(1150);
+    expect(seen).toEqual([0, 1000]);
+    const aging = await fetchAging(client(paged(100)), "2026-12-28");
+    expect(new Set(aging.map((r) => r.PatNum)).size).toBe(1150);
+  });
+
   it("splits gateway timeouts down to single days; refusals are not split", async () => {
     const tables = {
       procedurelog: [

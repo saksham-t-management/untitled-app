@@ -1,7 +1,13 @@
 import { prepareRows } from "@/lib/resources";
 import type { SyncSettings } from "@/lib/syncSettings";
 import type { SyncFinding } from "@/server/db/schema";
-import { OdError, type OdClient, type Params } from "@/server/od/client";
+import {
+  isOfficeOffline,
+  mayHaveMore,
+  OdError,
+  type OdClient,
+  type Params,
+} from "@/server/od/client";
 import { badRequestCause } from "@/server/od/badRequest";
 import {
   CHANGE_FILTERS,
@@ -11,6 +17,7 @@ import {
   GLOBAL_RESOURCES,
   OD_PATHS,
   PATIENT_HISTORY,
+  RESOURCE_CAPS,
   type RecoverableResource,
 } from "@/server/od/endpoints";
 import {
@@ -100,6 +107,12 @@ async function pool<T>(
   );
   await Promise.all(workers);
 }
+
+/** Open Dental's definite answer that a patient was deleted: not a failed read. */
+const isDeletedPatient = (e: unknown) =>
+  e instanceof OdError &&
+  e.kind === "bad_request" &&
+  /patient has been deleted/i.test(e.detail);
 
 const num = (v: unknown) => {
   const n = Number(v);
@@ -547,6 +560,149 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
     return out;
   }
 
+  /**
+   * Patient numbers from a read-only query, or null when this office's key or
+   * version does not answer it; callers then fall back to a wider read.
+   */
+  async function patientList(query: string): Promise<number[] | null> {
+    const out: number[] = [];
+    try {
+      for (let page = 0; page < 1000; page++) {
+        const rows = await client.shortQuery(query, out.length);
+        for (const r of rows) out.push(Number(r.PatNum));
+        if (!mayHaveMore(rows.length))
+          return out.every((n) => Number.isInteger(n)) ? out : null;
+      }
+      return null;
+    } catch (e) {
+      if (mustStop(e)) throw e;
+      return null;
+    }
+  }
+
+  /**
+   * Communications changed since `since`. Before Open Dental 25.1.13 they can
+   * only be read per patient, so the patients who have any are listed first.
+   */
+  async function commlogs(since: string) {
+    const resource = "commlogs";
+    const window = { from: since.slice(0, 10), to: null };
+    const done = (rows: number, how: string) =>
+      findings.push({
+        code: "commlog_window",
+        severity: "info",
+        resource,
+        count: rows,
+        detail: `Communications changed since ${since.slice(0, 10)}, read ${how}. Older ones are not in this snapshot.`,
+      });
+    const r = await sweep(
+      resource,
+      OD_PATHS.commlogs,
+      { DateTStamp: since },
+      Math.max(settings.resourceCap, RESOURCE_CAPS.commlogs),
+      undefined,
+      window,
+      { deferBadRequest: true },
+    );
+    if (r.ok) {
+      done(r.rows, "for the whole practice");
+      return r;
+    }
+    if (r.error?.kind !== "bad_request") return r;
+    const pats =
+      badRequestCause(r.error.detail, "DateTStamp") === "patient_required"
+        ? await patientList(
+            `SELECT DISTINCT PatNum FROM commlog WHERE DateTStamp >= '${since}' AND PatNum > 0 ORDER BY PatNum`,
+          )
+        : null;
+    if (!pats) {
+      await recordFailed(resource, r.error, window);
+      return r;
+    }
+    const startedAt = new Date();
+    const saved = progress?.done.get(resource);
+    let failed = pats.filter((p) => !saved?.has(p));
+    for (const last of [false, true]) {
+      const again: number[] = [];
+      await pool(
+        failed,
+        settings.odConcurrency,
+        async (p) => {
+          try {
+            const raw = await collectAll(OD_PATHS.commlogs, { PatNum: p }, 100);
+            const rows = raw.filter(
+              (x) =>
+                String(x.DateTStamp ?? x.CommDateTime ?? "").replace(
+                  "T",
+                  " ",
+                ) >= since,
+            );
+            await store.replacePatient(
+              gen,
+              office,
+              p,
+              { commlogs: prepareRows(resource, rows).rows },
+              resource,
+            );
+          } catch (e) {
+            if (mustStop(e) || isOfficeOffline(e)) throw e;
+            // A deleted patient has nothing to read.
+            if (!isDeletedPatient(e)) again.push(p);
+          }
+        },
+        ctx.signal,
+      );
+      failed = again;
+      if (!failed.length || last) break;
+      await (ctx.sleep ?? ((ms) => new Promise((x) => setTimeout(x, ms))))(
+        settings.retryDelaySec * 1000,
+      );
+    }
+    known.add(resource);
+    const rows = (await store.counts(gen)).commlogs ?? 0;
+    await store.recordPull({
+      generationId: gen,
+      office,
+      resource,
+      status: failed.length ? "partial" : "ok",
+      rows,
+      pages: pats.length,
+      rangeFrom: window.from,
+      rangeTo: null,
+      startedAt,
+      error: failed.length
+        ? `${failed.length} of ${pats.length} patients could not be read`
+        : undefined,
+    });
+    if (failed.length)
+      findings.push({
+        code: "patient_history_dropped",
+        severity: "gap",
+        resource,
+        resources: [resource],
+        count: failed.length,
+        detail: `${failed.length} patient commlogs histories could not be retrieved after retry; they will be retried on the next pull.`,
+        sample: failed.slice(0, 20),
+        targets: failed,
+      });
+    done(
+      rows,
+      `patient by patient for the ${pats.length} patients who have any`,
+    );
+    return { ok: true, truncated: false, rows };
+  }
+
+  /** One reference table, or the recent communications. */
+  const globalResource = (res: string, now: Date) =>
+    res === "commlogs"
+      ? commlogs(odDateTime(daysAgo(now, settings.paymentWindowDays), ctx.tz))
+      : sweep(
+          res,
+          `/${res}`,
+          {},
+          Math.max(settings.resourceCap, RESOURCE_CAPS[res] ?? 0),
+        );
+
   /** Whole history for one patient; throws if any page fails. */
   async function fetchHistory(
     patNum: number,
@@ -590,7 +746,7 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
         try {
           await fetchOne(p);
         } catch (e) {
-          if (mustStop(e)) throw e;
+          if (mustStop(e) || isOfficeOffline(e)) throw e;
           failed.push(p);
         }
       },
@@ -608,11 +764,11 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
           try {
             await fetchOne(p);
           } catch (first) {
-            if (mustStop(first)) throw first;
+            if (mustStop(first) || isOfficeOffline(first)) throw first;
             try {
               await fetchOne(p, settings.fallbackPageSize);
             } catch (e) {
-              if (mustStop(e)) throw e;
+              if (mustStop(e) || isOfficeOffline(e)) throw e;
               dropped.push(p);
             }
           }
@@ -664,7 +820,7 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
             track,
           );
         } catch (e) {
-          if (mustStop(e)) throw e;
+          if (mustStop(e) || isOfficeOffline(e)) throw e;
           failedPays.push(payNum);
         }
       },
@@ -699,7 +855,14 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
       ? []
       : all.filter((p) => statuses.get(p) === "Inactive");
     const skip = new Set(skipped);
-    const targets = all.filter((p) => !skip.has(p));
+    // Asking who has adjustments replaces one empty reply per patient without any.
+    const having = await step("adjustment_patients", () =>
+      patientList(
+        "SELECT DISTINCT PatNum FROM adjustment WHERE PatNum > 0 ORDER BY PatNum",
+      ),
+    );
+    const has = having && new Set(having);
+    const targets = all.filter((p) => !skip.has(p) && (!has || has.has(p)));
     const { dropped } = await patientHistories(
       targets,
       ["adjustments"],
@@ -734,7 +897,11 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
     return { dropped, scanned: targets.length };
   }
 
-  async function repairAndCheck(extraRefs: number[] = []): Promise<number[]> {
+  async function repairAndCheck(
+    extraRefs: number[] = [],
+    /** Known to be deleted in Open Dental; not asked for again. */
+    knownDeleted: number[] = [],
+  ): Promise<number[]> {
     const missing = await store.completedApptPatientsMissingProcs(
       gen,
       settings.repairMax,
@@ -772,7 +939,7 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
           prepareRows("claimprocs", raw).rows,
         );
       } catch (e) {
-        if (mustStop(e)) throw e;
+        if (mustStop(e) || isOfficeOffline(e)) throw e;
         claimFails++;
       }
     });
@@ -787,11 +954,23 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
         sample: stillClaims.slice(0, 20),
       });
 
+    const referenced = await store.referencedPatientsMissing(
+      gen,
+      settings.repairMax + 1,
+      knownDeleted,
+    );
+    if (referenced.length > settings.repairMax) {
+      referenced.length = settings.repairMax;
+      findings.push({
+        code: "referenced_patients_unchecked",
+        severity: "gap",
+        resource: "patients",
+        detail: `More than ${settings.repairMax} referenced patients are missing (SYNC_REPAIR_MAX); the rest are looked up by the next pulls.`,
+      });
+    }
+    const deleted = new Set(knownDeleted);
     const refs = [
-      ...new Set([
-        ...(await store.referencedPatientsMissing(gen, settings.repairMax)),
-        ...extraRefs,
-      ]),
+      ...new Set([...referenced, ...extraRefs.filter((p) => !deleted.has(p))]),
     ];
     const lookupFailed: number[] = [];
     const lookup = async (p: number) => {
@@ -809,8 +988,9 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
       try {
         await lookup(p);
       } catch (e) {
-        if (mustStop(e)) throw e;
-        firstFail.push(p);
+        if (mustStop(e) || isOfficeOffline(e)) throw e;
+        if (isDeletedPatient(e)) deleted.add(p);
+        else firstFail.push(p);
       }
     });
     if (firstFail.length) {
@@ -821,10 +1001,24 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
         try {
           await lookup(p);
         } catch (e) {
-          if (mustStop(e)) throw e;
-          lookupFailed.push(p);
+          if (mustStop(e) || isOfficeOffline(e)) throw e;
+          if (isDeletedPatient(e)) deleted.add(p);
+          else lookupFailed.push(p);
         }
       }
+    }
+    if (deleted.size) {
+      const targets = [...deleted].sort((a, b) => a - b);
+      findings.push({
+        code: "patient_deleted",
+        severity: "info",
+        resource: "patients",
+        count: targets.length,
+        detail:
+          "Open Dental confirmed that these referenced patients were deleted there; only records mentioning them remain.",
+        sample: targets.slice(0, 20),
+        targets,
+      });
     }
     if (lookupFailed.length)
       findings.push({
@@ -874,6 +1068,7 @@ function makeRun(ctx: EngineCtx, gen: number, progress?: Progress) {
     adjustmentCensus,
     paysplitsFor,
     repairAndCheck,
+    globalResource,
     enforceDropPolicy,
     finish,
     findings,
@@ -1124,7 +1319,8 @@ export async function runFullSync(ctx: EngineCtx): Promise<SyncResult> {
       const r = await run.step(
         `resource:${res}`,
         async () => {
-          const x = await run.sweep(res, `/${res}`, {}, settings.resourceCap);
+          const x = await run.globalResource(res, now);
+          if (x.error && isOfficeOffline(x.error)) throw x.error;
           return { ok: x.ok, kind: x.error?.kind, error: x.error?.message };
         },
         { resource: res, ok },
@@ -1320,11 +1516,9 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
       if (f.code === "resource_failed" && f.resource) {
         retriedResources.add(f.resource);
         await store.deleteResource(gen, f.resource);
-        const r = await run.sweep(
+        const r = await run.globalResource(
           f.resource,
-          `/${f.resource}`,
-          {},
-          settings.resourceCap,
+          (ctx.now ?? (() => new Date()))(),
         );
         if (!r.ok) run.findings.push({ ...f, inheritedFrom: origin(f) });
         continue;
@@ -1341,22 +1535,20 @@ export async function runIncrementalSync(ctx: EngineCtx): Promise<SyncResult> {
     const inheritedLookups = parent.findings
       .filter((f) => f.code === "patient_lookup_failed")
       .flatMap((f) => f.targets ?? f.sample ?? []);
-    const lookupDrops = await run.repairAndCheck(inheritedLookups);
+    const lookupDrops = await run.repairAndCheck(
+      inheritedLookups,
+      parent.findings
+        .filter((f) => f.code === "patient_deleted")
+        .flatMap((f) => f.targets ?? []),
+    );
     run.findings.push({
       code: "incremental_scope",
       severity: "info",
       count: patients.length,
       detail: `Changes since ${sinceStr} (${settings.overlapMin} min overlap). Patient demographics refresh with full rebuilds only.`,
     });
-    // The live snapshot was accepted with these missing (patients deleted in Open
-    // Dental stay missing); against a few changed patients they would always reject.
-    const accepted = new Set(inheritedLookups);
-    const dropped = new Set([
-      ...hist.dropped,
-      ...retriedDrops,
-      ...lookupDrops.filter((p) => !accepted.has(p)),
-    ]);
-    run.enforceDropPolicy(dropped.size, attempted);
+    const dropped = new Set([...hist.dropped, ...retriedDrops, ...lookupDrops]);
+    run.enforceDropPolicy(dropped.size, attempted + inheritedLookups.length);
     return run.finish();
   });
 }
@@ -1366,6 +1558,8 @@ const REASSESSED = new Set([
   "completed_appt_without_procedures",
   "claims_missing_detail",
   "patient_lookup_failed",
+  "patient_deleted",
+  "referenced_patients_unchecked",
   "incremental_scope",
   "filter_recovered",
   "fatal",

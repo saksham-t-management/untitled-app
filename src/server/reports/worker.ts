@@ -17,7 +17,12 @@ import {
 import { databaseProblem, logMessage, safeMessage } from "@/server/db/problem";
 import { type FetchLike, OdClient } from "@/server/od/client";
 import { LANE, pacerFor } from "@/server/od/pacing";
-import { arIsStale, readAr, refreshAr } from "@/server/reports/ar";
+import {
+  AR_TIMEOUT_MS,
+  arIsStale,
+  readAr,
+  refreshAr,
+} from "@/server/reports/ar";
 import {
   dueMonths,
   ledgerMonths,
@@ -48,6 +53,7 @@ export function clientFor(
   office: Office,
   signal?: AbortSignal,
   lane: number = LANE.report,
+  minTimeoutMs = 0,
 ) {
   if (!office.credentials) throw new Error("Office has no credentials");
   return new OdClient({
@@ -56,7 +62,7 @@ export function clientFor(
     customerKey: office.credentials.customerKey,
     baseUrl: deps.sync.baseUrl,
     fetch: deps.fetch,
-    timeoutMs: deps.sync.odTimeoutMs,
+    timeoutMs: Math.max(deps.sync.odTimeoutMs, minTimeoutMs),
     retries: deps.sync.odRetries,
     concurrency: deps.sync.odConcurrency,
     signal,
@@ -202,7 +208,7 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
   if (t.kind !== "ar") return { skipped: `unknown task ${t.kind}` };
   return refreshAr(
     deps.db,
-    clientFor(deps, office, signal),
+    clientFor(deps, office, signal, LANE.report, AR_TIMEOUT_MS),
     t.office,
     today,
     now,

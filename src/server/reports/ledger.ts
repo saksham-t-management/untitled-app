@@ -1,7 +1,7 @@
 /**
  * Authoritative ledger cache: read-only ShortQuery totals by office, day and
- * provider, stored per calendar month. ShortQuery returns at most 100 rows per
- * call, so every query is ordered and paged by Offset with a page cap; a cap
+ * provider, stored per calendar month. ShortQuery returns at most 100 or 1,000
+ * rows per call depending on the office, so every query is ordered and paged by Offset with a page cap; a cap
  * hit is a truncated (failed) refresh, never a silently short month.
  */
 import { and, eq, sql } from "drizzle-orm";
@@ -15,7 +15,12 @@ import {
   odLedgerDaily,
   odLedgerMonths,
 } from "@/server/db/schema";
-import { type OdClient, OdError } from "@/server/od/client";
+import {
+  MAX_PAGE,
+  mayHaveMore,
+  type OdClient,
+  OdError,
+} from "@/server/od/client";
 import {
   amount,
   flag,
@@ -27,8 +32,6 @@ import type { Db } from "@/server/sync/store";
 
 const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
-
-export const SHORT_QUERY_PAGE = 100;
 
 export class TruncatedError extends Error {}
 
@@ -51,7 +54,7 @@ export const LEDGER_SQL = {
     `SELECT DATE(CheckDate) AS d, SUM(CheckAmt) AS v FROM claimpayment WHERE CheckDate BETWEEN ${lit(a)} AND ${lit(b)} GROUP BY DATE(CheckDate) ORDER BY d`,
 } as const;
 
-/** Run one ShortQuery to completion with explicit 100-row paging. */
+/** Run one ShortQuery to completion, whatever page size the office uses. */
 export async function shortQueryAll(
   client: OdClient,
   sqlText: string,
@@ -60,10 +63,13 @@ export async function shortQueryAll(
   const out: Record<string, unknown>[] = [];
   for (let page = 0; page < maxPages; page++) {
     const rows = await client.shortQuery(sqlText, out.length);
-    if (rows.length > SHORT_QUERY_PAGE)
-      throw new OdError("malformed", "ShortQuery returned more than 100 rows");
+    if (rows.length > MAX_PAGE)
+      throw new OdError(
+        "malformed",
+        `ShortQuery returned more than ${MAX_PAGE} rows`,
+      );
     out.push(...rows);
-    if (rows.length < SHORT_QUERY_PAGE) return out;
+    if (!mayHaveMore(rows.length)) return out;
   }
   throw new TruncatedError(
     `ShortQuery exceeded ${maxPages} pages (${out.length} rows); result treated as truncated`,

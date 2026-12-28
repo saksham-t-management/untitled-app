@@ -29,6 +29,18 @@ export type OdErrorKind =
   | "cancelled"
   | "empty_body";
 
+/**
+ * Whether more rows may follow. Offices return up to 100 or up to 1,000 rows
+ * per request depending on their API permissions and version, whatever was
+ * asked for, so either size can be a full page; any other size is the last.
+ */
+export const mayHaveMore = (rows: number) => rows === 100 || rows === 1000;
+export const MAX_PAGE = 1000;
+
+/** The office's own connection to Open Dental is down: nothing can be read. */
+export const isOfficeOffline = (e: unknown) =>
+  e instanceof OdError && /e-?connector/i.test(e.detail);
+
 export class OdError extends Error {
   kind: OdErrorKind;
   status?: number;
@@ -120,6 +132,8 @@ export type OdClientOptions = {
   retries?: number;
   retryBaseMs?: number;
   concurrency?: number;
+  /** Rows asked for per page (100–1000); offices that allow fewer send fewer. */
+  pageLimit?: number;
   signal?: AbortSignal;
   /** Shared spacing and cooldowns for this customer key. */
   pacer?: Pacer;
@@ -173,6 +187,7 @@ export class OdClient {
       retries: opts.retries ?? 3,
       retryBaseMs: opts.retryBaseMs ?? 500,
       concurrency: Math.min(4, Math.max(1, opts.concurrency ?? 4)),
+      pageLimit: Math.min(MAX_PAGE, Math.max(100, opts.pageLimit ?? 100)),
       signal: opts.signal,
       pacer: opts.pacer,
       lane: opts.lane ?? LANE.sync,
@@ -453,7 +468,10 @@ export class OdClient {
     Record<string, unknown>[],
     { truncated: boolean; pages: number; rows: number }
   > {
-    const limit = Math.min(100, Math.max(1, opts.limit ?? 100));
+    let limit =
+      (opts.limit ?? 100) >= 100
+        ? this.o.pageLimit
+        : Math.max(1, opts.limit ?? 1);
     const cap = opts.cap ?? Number.POSITIVE_INFINITY;
     let offset = 0;
     let pages = 0;
@@ -467,6 +485,15 @@ export class OdClient {
         });
       } catch (e) {
         const err = e as OdError;
+        // A large page may be too slow or not accepted: read the same rows in small ones.
+        if (
+          limit > 100 &&
+          ["timeout", "server", "bad_request"].includes(err.kind) &&
+          !isOfficeOffline(err)
+        ) {
+          limit = 100;
+          continue;
+        }
         err.pagesFetched = pages;
         err.rowsFetched = offset;
         throw err;
@@ -482,7 +509,8 @@ export class OdClient {
       pages++;
       offset += rows.length;
       if (rows.length) yield rows;
-      if (rows.length < limit) return { truncated: false, pages, rows: offset };
+      if (limit > 100 ? !mayHaveMore(rows.length) : rows.length < limit)
+        return { truncated: false, pages, rows: offset };
       if (offset >= cap) return { truncated: true, pages, rows: offset };
     }
   }

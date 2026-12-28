@@ -1,0 +1,10 @@
+import { deps, p, s } from "./deps";
+import { clientFor } from "@/server/reports/worker";
+const d=await deps();
+console.log("--- cross-check December 2026 with Open Dental");
+await Promise.all(d.offices.map(async o=>{const c=clientFor(d as any,o); try{
+ const l=(await c.shortQuery("SELECT (SELECT SUM(ProcFee*(UnitQty+BaseUnits)) FROM procedurelog WHERE ProcStatus=2 AND ProcDate BETWEEN '2026-12-01' AND '2026-12-31') AS prod,(SELECT SUM(AdjAmt) FROM adjustment WHERE AdjDate BETWEEN '2026-12-01' AND '2026-12-31') AS adj,(SELECT -SUM(WriteOff) FROM claimproc WHERE Status IN (1,4) AND DateCP BETWEEN '2026-12-01' AND '2026-12-31') AS wo,(SELECT SUM(InsPayAmt) FROM claimproc WHERE Status IN (1,4) AND DateCP BETWEEN '2026-12-01' AND '2026-12-31') AS ins,(SELECT SUM(SplitAmt) FROM paysplit WHERE DatePay BETWEEN '2026-12-01' AND '2026-12-31') AS pt,(SELECT SUM(CheckAmt) FROM claimpayment WHERE CheckDate BETWEEN '2026-12-01' AND '2026-12-31') AS chk"))[0] as any;
+ const [a]=await s`select sum(production) prod,sum(adjustments) adj,sum(writeoff) wo,sum(ins_income) ins,sum(pt_income+unearned) pt from od_ledger_daily where office=${o.slug} and month='2026-12'`; const [k]=await s`select sum(amount) chk from od_ledger_checks where office=${o.slug} and month='2026-12'`;
+ const st:any={...a,...k}; const diff=Object.fromEntries(Object.keys(l).map(x=>[x,Math.round((Number(l[x]??0)-Number(st[x]??0))*100)/100])); p("diff "+o.slug,diff);
+}catch(e:any){p("diff "+o.slug,{err:e.detail||e.message})}}));
+p("pull",await s`select j.id,j.office,j.worker_id,j.lease_until>now() held,g.id g,(select count(*)::int from od_progress x where x.generation_id=g.id and step='history') hist,(select count(*)::int from od_progress x where x.generation_id=g.id and step='adjustments') adj,(select max(fetched_at) from od_records r where r.generation_id=g.id) latest,now() from jobs j join lateral (select * from od_generations g where g.office=j.office and status='building' order by id desc limit 1) g on true where j.kind='pull' and j.status='running'`);

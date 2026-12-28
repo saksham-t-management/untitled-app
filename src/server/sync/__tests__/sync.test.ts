@@ -225,7 +225,14 @@ describe.skipIf(!hasDb)(
           status: "ok",
           rows: 0,
         });
-        expect(f.log.every((l) => l.method === "GET")).toBe(true);
+        // Reads only: GETs, and the guarded single-SELECT ShortQuery.
+        expect(
+          f.log.every(
+            (l) =>
+              l.method === "GET" ||
+              (l.method === "PUT" && l.path === "/queries/ShortQuery"),
+          ),
+        ).toBe(true);
         expect(new Set(f.log.map((l) => l.auth))).toEqual(
           new Set(["ODFHIR dev-full-a/cust-full-a"]),
         );

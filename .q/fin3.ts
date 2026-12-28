@@ -1,0 +1,10 @@
+import { deps, p, s } from "./deps";
+import { drainTasks } from "@/server/reports/worker";
+const d=await deps(); const log:any[]=[];
+const bad=async(o:string)=>(await s`select month,error from od_ledger_months where office=${o} and status<>'ok'`) as any[];
+const todo=d.offices.map(o=>o.slug); 
+const one=async()=>{for(let o=todo.shift();o;o=todo.shift()){ for(let i=0;i<6;i++){ const b=await bad(o); if(!b.length)break;
+  const j=await d.tasks.enqueue("ledger",o,{force:true,reason:"manual"},0); await drainTasks({...d,sync:{...d.sync,officeConcurrency:1}} as any,1);
+  for(;;){const [r]=await s`select status,worker_id,result,started_at,finished_at from jobs where id=${j.id}`; if(!["queued","running"].includes(r.status)){log.push({o,id:j.id,w:r.worker_id,ok:r.result?.refreshed?.length,fail:r.result?.failed?.length,s:r.started_at,f:r.finished_at});p("run",log.at(-1));break} await new Promise(x=>setTimeout(x,5000)); if(r.status==="queued") await drainTasks({...d,sync:{...d.sync,officeConcurrency:1}} as any,1);} }}};
+await Promise.all([one(),one()]);
+p("ledger",await s`select office,count(*) filter(where status='ok')::int ok,count(*)::int n,min(fetched_at) oldest,max(fetched_at) newest,sum(rows)::int rows from od_ledger_months group by 1 order by 1`);

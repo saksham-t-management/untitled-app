@@ -98,6 +98,41 @@ describe("pagination", () => {
       ["100", "200"],
     ]);
   });
+  it("follows the page size the office actually uses", async () => {
+    const data = {
+      patients: Array.from({ length: 2300 }, (_, i) => ({ PatNum: i + 1 })),
+    };
+    const read = async (serverMax: number, reject = false) => {
+      const f = fakeOd({ tenants: { [AUTH_A]: data } });
+      const sizes: string[] = [];
+      const c = mk(
+        async (url, init) => {
+          const u = new URL(url);
+          const asked = Number(u.searchParams.get("Limit"));
+          sizes.push(String(asked));
+          if (reject && asked > 100)
+            return new Response("Limit is too large", { status: 400 });
+          u.searchParams.set("Limit", String(Math.min(asked, serverMax)));
+          return f.fetch(u.toString(), init);
+        },
+        "a",
+        { pageLimit: 1000 },
+      );
+      const it = c.pages("/patients");
+      let n = 0;
+      for (let r = await it.next(); ; r = await it.next()) {
+        if (r.done) return { n, end: r.value.rows, requests: sizes.length };
+        n += r.value.length;
+      }
+    };
+    expect(await read(1000)).toEqual({ n: 2300, end: 2300, requests: 3 });
+    expect(await read(100)).toEqual({ n: 2300, end: 2300, requests: 24 });
+    expect(await read(1000, true)).toEqual({
+      n: 2300,
+      end: 2300,
+      requests: 25,
+    });
+  });
   it("flags caps as truncated", async () => {
     const data = {
       patients: Array.from({ length: 250 }, (_, i) => ({ PatNum: i + 1 })),

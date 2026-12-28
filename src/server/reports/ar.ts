@@ -1,5 +1,6 @@
 /**
- * AR aging from GET reports/Aging (DateAsOf, Limit=1000, Offset by 1000).
+ * AR aging from GET reports/Aging (DateAsOf, Limit=1000). Some offices send only
+ * 100 rows per page, so the offset follows the rows actually received.
  * Every page must succeed; a failed or suspicious refresh keeps the last
  * complete report and records the failure.
  */
@@ -8,11 +9,13 @@ import { round2 } from "@/lib/reports/normalize";
 import { validateAgingRow } from "@/server/reports/validate";
 import { mustStop } from "@/server/db/problem";
 import { odArAging, odArTrend } from "@/server/db/schema";
-import type { OdClient } from "@/server/od/client";
+import { mayHaveMore, type OdClient } from "@/server/od/client";
 import type { Db } from "@/server/sync/store";
 
 export const AR_PAGE = 1000;
 export const AR_MAX_PAGES = 500;
+/** Open Dental computes the whole report for each page; about 30 s at some offices. */
+export const AR_TIMEOUT_MS = 120_000;
 
 export type ArTotals = {
   bal0_30: number;
@@ -61,10 +64,10 @@ export async function fetchAging(client: OdClient, asOf: string) {
     const batch = await client.list("/reports/Aging", {
       DateAsOf: asOf,
       Limit: AR_PAGE,
-      Offset: page * AR_PAGE,
+      Offset: rows.length,
     });
     rows.push(...batch);
-    if (batch.length < AR_PAGE) return rows;
+    if (!mayHaveMore(batch.length)) return rows;
   }
   throw new Error(
     `AR aging exceeded ${AR_MAX_PAGES} pages; refresh treated as incomplete`,

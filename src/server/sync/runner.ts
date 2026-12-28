@@ -118,6 +118,7 @@ async function runJob(
     timeoutMs: deps.settings.odTimeoutMs,
     retries: deps.settings.odRetries,
     concurrency: deps.settings.odConcurrency,
+    pageLimit: deps.settings.odPageLimit,
     signal,
     pacer: pacerFor(deps.store.db, deps.settings.odIntervalSec),
     lane: LANE.sync,

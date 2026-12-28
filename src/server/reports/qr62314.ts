@@ -4,7 +4,12 @@
  * the dedicated trusted-report path, and parsed from its own output.
  */
 import QR62314_TEXT from "@/server/reports/sql/qr62314.sql?raw";
-import { OdError, type OdClient } from "@/server/od/client";
+import {
+  MAX_PAGE,
+  mayHaveMore,
+  OdError,
+  type OdClient,
+} from "@/server/od/client";
 import { sha256Hex, TRUSTED_REPORTS } from "@/server/od/readonly";
 
 export const QR62314_SHA256 = TRUSTED_REPORTS.QR62314;
@@ -192,7 +197,6 @@ export function parseQr62314(rows: Record<string, unknown>[]): QrResult {
 
 // ---------- execution ----------
 
-const PAGE = 100;
 const isTimeout = (e: unknown) =>
   e instanceof OdError && (e.kind === "timeout" || e.status === 504);
 
@@ -229,10 +233,13 @@ export async function runQr62314(
             `QR62314 exceeded ${maxPages} pages; result treated as incomplete`,
           );
         const got = await client.trustedReport("QR62314", sqlText, all.length);
-        if (got.length > PAGE)
-          throw new OdError("malformed", "QR62314 page larger than 100 rows");
+        if (got.length > MAX_PAGE)
+          throw new OdError(
+            "malformed",
+            `QR62314 page larger than ${MAX_PAGE} rows`,
+          );
         all.push(...got);
-        if (got.length < PAGE) break;
+        if (!mayHaveMore(got.length)) break;
       }
       return { ...parseQr62314(all), attempts };
     } catch (e) {

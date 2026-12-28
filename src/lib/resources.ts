@@ -138,7 +138,12 @@ function toInt(v: unknown): number | null {
 /** Indexed reporting date: YYYY-MM-DD (raw JSON keeps the full timestamp). */
 export function toDate(v: unknown): string | null {
   if (typeof v !== "string") return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.trim());
+  // Security logs come as "7/6/2023 11:48:55 AM"; everything else is ISO.
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(v.trim());
+  const text = us
+    ? `${us[3]}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}`
+    : v.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
   if (!m || m[1] === "0001") return null;
   const iso = `${m[1]}-${m[2]}-${m[3]}`;
   const d = new Date(`${iso}T00:00:00Z`);

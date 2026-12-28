@@ -7,6 +7,7 @@ import {
   runFullSync,
   runIncrementalSync,
 } from "@/server/sync/engine";
+import { toDate } from "@/lib/resources";
 import { createSyncStore, type SyncStore } from "@/server/sync/store";
 import {
   type Dataset,
@@ -57,6 +58,12 @@ const practice = (): Dataset => {
   });
   return d;
 };
+
+it("indexes security-log dates, which are not ISO", () => {
+  expect(toDate("7/6/2023 11:48:55 AM")).toBe("2023-07-06");
+  expect(toDate("13/40/2023 1:00:00 AM")).toBeNull();
+  expect(toDate("2026-12-28 01:00:00")).toBe("2026-12-28");
+});
 
 describe.skipIf(!hasDb)(
   "continuing an interrupted full pull (isolated schema)",
@@ -236,7 +243,7 @@ describe.skipIf(!hasDb)(
       expect(await store.resumeFull("rej", 48)).toBeNull();
     });
 
-    it("patients already accepted as deleted do not reject quick updates; newly missing ones do", async () => {
+    it("confirmed deleted patients are recorded, not counted as dropped; real failures still reject", async () => {
       const data = practice();
       const claim = (n: number, edited: string) => ({
         ClaimNum: 4000 + n,
@@ -246,23 +253,102 @@ describe.skipIf(!hasDb)(
       });
       for (let n = 0; n < 3; n++)
         data.claims.push(claim(n, "2026-12-12 10:00:00"));
-      const deleted: Partial<FakeOptions> = {
+      const answers: Partial<FakeOptions> = {
         fail: (q) =>
-          /^\/patients\/9/.test(q.path)
+          /^\/patients\/900[0-2]$/.test(q.path)
             ? Response.json("Patient has been deleted.", { status: 400 })
-            : undefined,
+            : /^\/patients\/9/.test(q.path)
+              ? new Response("x", { status: 500 })
+              : undefined,
       };
-      const s = { dropMin: 1, dropPct: 2 };
-      const go = () => rig("deleted", data, undefined, deleted, s).ctx;
-      expect((await runFullSync(go())).status).toBe("published");
-      const quick = await runIncrementalSync(go());
-      expect(quick.status).toBe("published");
-      expect(quick.findings).toContainEqual(
-        expect.objectContaining({ code: "patient_lookup_failed", count: 3 }),
+      const go = () =>
+        rig("deleted", data, undefined, answers, { dropMin: 1, dropPct: 2 });
+      const recorded = expect.objectContaining({
+        code: "patient_deleted",
+        severity: "info",
+        targets: [9000, 9001, 9002],
+      });
+      const full = await runFullSync(go().ctx);
+      expect(full.status).toBe("published");
+      expect(full.findings).toContainEqual(recorded);
+      const quick = go();
+      const res = await runIncrementalSync(quick.ctx);
+      expect(res.status).toBe("published");
+      expect(res.findings).toContainEqual(recorded);
+      expect(quick.f.log.some((l) => /^\/patients\/9/.test(l.path))).toBe(
+        false,
       );
       for (let n = 3; n < 6; n++)
         data.claims.push(claim(n, "2099-01-01 00:00:00"));
-      expect((await runIncrementalSync(go())).status).toBe("rejected");
+      expect((await runIncrementalSync(go().ctx)).status).toBe("rejected");
+    });
+
+    it("lists who has adjustments, and reads communications by window or by patient", async () => {
+      const log = (n: number, pat: number, at: string) => ({
+        CommlogNum: n,
+        PatNum: pat,
+        CommDateTime: at,
+        DateTStamp: at,
+      });
+      for (const old of [false, true]) {
+        const office = old ? "comm-old" : "comm-new";
+        const data = practice();
+        data.commlogs = [
+          log(1, 3, "2026-12-01 10:00:00"),
+          log(2, 40, "2026-12-02 10:00:00"),
+          log(3, 40, "2020-01-01 10:00:00"),
+        ];
+        const queries: string[] = [];
+        const { ctx, f } = rig(office, data, undefined, {
+          fail: (q) =>
+            old && q.path === "/commlogs" && !q.params.has("PatNum")
+              ? Response.json("PatNum is required.", { status: 400 })
+              : undefined,
+        });
+        ctx.client.shortQuery = async (query) => {
+          queries.push(query);
+          return (query.includes("FROM adjustment") ? [12, 220] : [3, 40]).map(
+            (PatNum) => ({ PatNum }),
+          );
+        };
+        const res = await runFullSync(ctx);
+        expect(res.status).toBe("published");
+        const keys = (resource: string) =>
+          t
+            .raw(
+              `SELECT record_key k FROM od_records WHERE generation_id = $1 AND resource = $2 ORDER BY 1`,
+              [res.generationId, resource],
+            )
+            .then((r) => r.map((x) => x.k));
+        expect(await keys("commlogs"), office).toEqual(["1", "2"]);
+        expect(await keys("adjustments")).toEqual(["700", "750"]);
+        expect(
+          f.log
+            .filter((l) => l.path === "/adjustments")
+            .map((l) => l.params.get("PatNum")),
+        ).toEqual(["12", "220"]);
+        expect(queries).toHaveLength(old ? 2 : 1);
+      }
+    });
+
+    it("an office going offline stops the pull and keeps its progress", async () => {
+      let n = 0;
+      const down = rig("offline", practice(), undefined, {
+        fail: (q) =>
+          q.path === "/claimprocs" && ++n > 3
+            ? Response.json("The office's eConnector is not running.", {
+                status: 400,
+              })
+            : undefined,
+      });
+      const a = await runFullSync(down.ctx);
+      expect(a.status).toBe("failed");
+      expect(a.error).toMatch(/eConnector is not running/);
+      const b = await runFullSync(rig("offline", practice()).ctx);
+      expect(b).toMatchObject({
+        status: "published",
+        generationId: a.generationId,
+      });
     });
 
     it("a worker that lost its job cannot fail the pull its successor continues", async () => {

@@ -35,6 +35,42 @@ const state = g.__tmSync;
 export const workerId = `w-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
+ * A code reload starts a new background worker inside the same server process
+ * without stopping the old one, which would keep running jobs with old code.
+ * The newest start in a process is recorded, and older ones stop taking work.
+ */
+const bornAt = Date.now();
+let registered = false;
+const processKey = createServerOnlyFn(async () => {
+  const { hostname } = await import("node:os");
+  return `worker:${hostname()}:${process.pid}`;
+});
+const claimProcess = createServerOnlyFn(async () => {
+  const { getDb } = await import("@/lib/db");
+  const { sql } = await import("drizzle-orm");
+  const value = JSON.stringify({ workerId, bornAt });
+  await (await getDb()).execute(sql`
+    INSERT INTO app_settings (key, value, updated_by) VALUES (${await processKey()}, ${value}::jsonb, 'worker')
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+      WHERE (app_settings.value->>'bornAt')::bigint < ${bornAt}::bigint`);
+});
+const superseded = createServerOnlyFn(
+  async (db: import("@/server/sync/store").Db) => {
+    const { sql } = await import("drizzle-orm");
+    if (!registered) {
+      await claimProcess();
+      registered = true;
+    }
+    const r = (await db.execute(sql`
+      SELECT 1 FROM app_settings WHERE key = ${await processKey()}
+        AND (value->>'bornAt')::bigint > ${bornAt}::bigint`)) as unknown as {
+      rows: unknown[];
+    };
+    return r.rows.length > 0;
+  },
+);
+
+/**
  * Check the database before any job is claimed, so an outage or a missing
  * update pauses all lanes once and leaves queued work untouched. The next tick
  * checks again and resumes on its own.
@@ -133,6 +169,7 @@ export const opsTick = createServerOnlyFn(async (reason: string) => {
     const deps = await getOpsDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
     if (await notReady(deps.db)) return { skipped: true, notReady: true };
+    if (await superseded(deps.db)) return { skipped: true, superseded: true };
     const { opsStep } = await import("@/server/stage4/ops");
     const r = await opsStep(deps);
     state.lastOpsAt = new Date().toISOString();
@@ -165,6 +202,7 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
     const deps = await getReportDeps();
     if (!deps.sync.enabled) return { skipped: true, disabled: true };
     if (await notReady(deps.db)) return { skipped: true, notReady: true };
+    if (await superseded(deps.db)) return { skipped: true, superseded: true };
     const { scheduleReportTasks, drainTasks } = await import(
       "@/server/reports/worker"
     );
@@ -271,6 +309,8 @@ export const tick = createServerOnlyFn(async (reason: string) => {
       state.lastTickError = problem.message;
       return { skipped: true, notReady: true };
     }
+    if (await superseded(deps.store.db))
+      return { skipped: true, superseded: true };
     const { scheduleDue, drain } = await import("@/server/sync/runner");
     const queued = await scheduleDue(deps);
     state.scheduling = false;

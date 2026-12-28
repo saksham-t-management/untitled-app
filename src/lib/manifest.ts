@@ -18,6 +18,8 @@ export type ManifestEntry = {
 const SYNC_PURPOSE: Record<string, string> = {
   OD_TIMEOUT_MS: "Per-request timeout (ms)",
   OD_RETRIES: "Retries for transient errors (5xx, 429, timeouts)",
+  OD_PAGE_LIMIT:
+    "Rows asked for per page (100–1000). Offices that allow only 100 send 100 and are paged accordingly",
   OD_CONCURRENCY: "Concurrent requests per office (max 4)",
   OD_REQUEST_INTERVAL_SECONDS:
     "Seconds between requests per Open Dental customer key, shared by syncs, reports and cutoffs in every process. The remote API allows 5 with ApiReadAll only and 1 with any other permission; a localhost API defaults to 0",
