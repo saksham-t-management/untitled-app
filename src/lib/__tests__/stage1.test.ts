@@ -237,8 +237,7 @@ describe("stage 2 foundation fixes", () => {
       repairMax: 500,
       dropMin: 10,
       dropPct: 2,
-      intervalMin: 60,
-      fullIntervalHours: 24,
+      dailyTime: "02:00",
       overlapMin: 60,
       bootDelaySec: 20,
     });

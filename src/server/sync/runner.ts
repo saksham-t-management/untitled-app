@@ -1,4 +1,5 @@
 import type { Office } from "@/lib/offices";
+import { addDays, practiceClock, zonedInstant } from "@/lib/stage4/time";
 import type { SyncSettings } from "@/lib/syncSettings";
 import { OdClient, type FetchLike } from "@/server/od/client";
 import {
@@ -53,26 +54,57 @@ export async function syncStates(
   return new Map(rowsOf<State>(r).map((s) => [s.office, s]));
 }
 
-/** When each office is next due and in which mode. */
+const FAIL_RETRY_MS = 60 * 60_000;
+/** A full pull this recent makes the coming weekend's unnecessary. */
+const FULL_MIN_AGE_MS = 3 * 24 * 3600_000;
+const SATURDAY = 6;
+
+/**
+ * When each office is next due and in which mode: a full pull until the first
+ * one succeeds, then new data daily and a full pull every weekend. One missed
+ * all weekend waits for the next, so it never lands on a working day.
+ */
 export function dueInfo(
   s: State | undefined,
   settings: SyncSettings,
   now: Date,
+  tz: string,
 ) {
   const t = (v: string | null | undefined) =>
     v ? new Date(v).getTime() : null;
-  const inc = settings.intervalMin * 60000;
-  const full = settings.fullIntervalHours * 3600000;
+  const dailyAfter = (ms: number) => {
+    const { date } = practiceClock(new Date(ms), tz);
+    const at = zonedInstant(date, settings.dailyTime, tz).getTime();
+    return at > ms
+      ? at
+      : zonedInstant(addDays(date, 1), settings.dailyTime, tz).getTime();
+  };
+  const saturdayAfter = (ms: number) => {
+    let at = dailyAfter(ms);
+    while (practiceClock(new Date(at), tz).weekday !== SATURDAY)
+      at = dailyAfter(at);
+    return at;
+  };
   const lastSuccess = t(s?.last_success_at);
   const lastFull = t(s?.last_full_at);
   const lastErr = t(s?.last_error_at);
-  // After a failure, wait one interval before the scheduler tries again.
+  // After a failure, wait before the scheduler tries again.
   const failGate =
-    lastErr && (!lastSuccess || lastErr > lastSuccess) ? lastErr + inc : 0;
-  const fullDue = lastFull === null ? 0 : lastFull + full;
-  const incDue = lastSuccess === null ? 0 : lastSuccess + inc;
-  const mode: SyncMode =
-    fullDue <= Math.max(incDue, now.getTime()) ? "full" : "incremental";
+    lastErr && (!lastSuccess || lastErr > lastSuccess)
+      ? lastErr + FAIL_RETRY_MS
+      : 0;
+  let fullDue =
+    lastFull === null ? 0 : saturdayAfter(lastFull + FULL_MIN_AGE_MS);
+  const weekday = practiceClock(now, tz).weekday;
+  if (
+    lastFull !== null &&
+    fullDue <= now.getTime() &&
+    weekday !== SATURDAY &&
+    weekday !== 0
+  )
+    fullDue = saturdayAfter(now.getTime());
+  const incDue = lastSuccess === null ? 0 : dailyAfter(lastSuccess);
+  const mode: SyncMode = fullDue <= now.getTime() ? "full" : "incremental";
   const nextDue = Math.max(Math.min(fullDue, incDue), failGate);
   return { mode, nextDue: new Date(nextDue), due: nextDue <= now.getTime() };
 }
@@ -85,7 +117,7 @@ export async function scheduleDue(deps: RunnerDeps) {
   const queued: string[] = [];
   for (const o of deps.offices) {
     if (o.status !== "configured" || active.has(o.slug)) continue;
-    const d = dueInfo(states.get(o.slug), deps.settings, now);
+    const d = dueInfo(states.get(o.slug), deps.settings, now, deps.tz);
     if (!d.due) continue;
     await deps.queue.enqueue(
       o.slug,
@@ -107,7 +139,7 @@ async function runJob(
   lease: { jobId: number; workerId: string },
   /** Throws once the lease is gone: a new pull would fail the new owner's. */
   assertHeld: () => Promise<void>,
-): Promise<SyncResult> {
+): Promise<SyncResult | "needs-full"> {
   if (!office.credentials) throw new Error("Office has no credentials");
   const client = new OdClient({
     office: office.slug,
@@ -135,13 +167,17 @@ async function runJob(
     sleep: deps.sleep,
     log: deps.log,
   };
+  // With a snapshot, anything but a "full" job holds a place meant for updates.
+  const updatePlace = mode !== "full" && !!(await deps.store.live(office.slug));
   let resolved = mode;
   if (mode === "auto") {
     const now = (deps.now ?? (() => new Date()))();
     const st = (await syncStates(deps)).get(office.slug);
-    const live = await deps.store.live(office.slug);
-    resolved = !live ? "full" : dueInfo(st, deps.settings, now).mode;
+    resolved = !updatePlace
+      ? "full"
+      : dueInfo(st, deps.settings, now, deps.tz).mode;
   }
+  if (updatePlace && resolved === "full") return "needs-full";
   await assertHeld();
   await deps.store.markAttempt(office.slug, resolved);
   let res =
@@ -154,9 +190,8 @@ async function runJob(
     res.needsFull &&
     resolved === "incremental"
   ) {
-    deps.log?.(
-      `[sync] ${office.slug}: incremental needs a full rebuild; running full`,
-    );
+    deps.log?.(`[sync] ${office.slug}: incremental needs a full rebuild`);
+    if (updatePlace) return "needs-full";
     await assertHeld();
     await deps.store.markAttempt(office.slug, "full");
     res = await runFullSync(ctx);
@@ -219,6 +254,10 @@ async function runClaimed(
         if (!(await held())) throw new Error("Sync lease lost");
       },
     );
+    if (res === "needs-full") {
+      const ok = await deps.queue.requeueFull(job.id, owner);
+      return { office: office.slug, status: ok ? "requeued" : "lost" };
+    }
     const summary = {
       status: res.status,
       mode: res.mode,
@@ -268,8 +307,8 @@ async function runClaimed(
 }
 
 /**
- * Drain the queue with up to `officeConcurrency` offices at once. The database
- * claim enforces that limit across processes and overlapping drains; a lane
+ * Drain the queue with up to `officeConcurrency` full pulls and
+ * `updateConcurrency` updates at once. The database claim enforces both across processes and overlapping drains; a lane
  * that finds no free place just ends. Results are in claim order.
  */
 export async function drain(deps: RunnerDeps, maxJobs = 100) {
@@ -285,6 +324,7 @@ export async function drain(deps: RunnerDeps, maxJobs = 100) {
         owner,
         deps.settings.leaseSec,
         deps.settings.officeConcurrency,
+        deps.settings.updateConcurrency,
       );
       if (!job) return;
       const result: DrainResult = { office: job.office, status: "running" };
@@ -293,7 +333,13 @@ export async function drain(deps: RunnerDeps, maxJobs = 100) {
     }
   };
   const lanes = await Promise.allSettled(
-    Array.from({ length: deps.settings.officeConcurrency }, lane),
+    Array.from(
+      {
+        length:
+          deps.settings.officeConcurrency + deps.settings.updateConcurrency,
+      },
+      lane,
+    ),
   );
   const failed = lanes.find((l) => l.status === "rejected");
   if (failed) throw (failed as PromiseRejectedResult).reason;

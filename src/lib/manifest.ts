@@ -1,7 +1,7 @@
 import { REPORT_INT_SETTINGS } from "@/lib/reportSettings";
 import { MS_INT_SETTINGS } from "@/lib/msSettings";
 import { STAGE4_INT_SETTINGS } from "@/lib/stage4Settings";
-import { SYNC_INT_SETTINGS } from "@/lib/syncSettings";
+import { DEFAULT_DAILY_TIME, SYNC_INT_SETTINGS } from "@/lib/syncSettings";
 
 export type ManifestEntry = {
   name: string;
@@ -24,7 +24,9 @@ const SYNC_PURPOSE: Record<string, string> = {
   OD_REQUEST_INTERVAL_SECONDS:
     "Seconds between requests per Open Dental customer key, shared by syncs, reports and cutoffs in every process. The remote API allows 5 with ApiReadAll only and 1 with any other permission; a localhost API defaults to 0",
   SYNC_OFFICE_CONCURRENCY:
-    "Offices synchronized at the same time, across all processes",
+    "Full pulls running at the same time, across all processes",
+  SYNC_UPDATE_CONCURRENCY:
+    "Quick updates running at the same time, in addition to full pulls",
   SYNC_RECOVERY_CAP:
     "Row cap when claims or payments are re-read without a rejected filter; reaching it keeps the previous snapshot",
   SYNC_FILTER_RETRY_HOURS:
@@ -32,8 +34,6 @@ const SYNC_PURPOSE: Record<string, string> = {
   SYNC_BOOT_DELAY_SECONDS:
     "Delay before the first scheduled pull after server start",
   SYNC_TICK_SECONDS: "In-process scheduler check interval",
-  SYNC_INTERVAL_MINUTES: "Incremental pull cadence per office",
-  SYNC_FULL_INTERVAL_HOURS: "Full rebuild cadence per office",
   SYNC_RESUME_HOURS:
     "An interrupted full rebuild younger than this continues where it stopped; an older one starts again",
   SYNC_OVERLAP_MINUTES: "Incremental overlap before previous pull start",
@@ -395,6 +395,18 @@ export const CONFIG_MANIFEST: ManifestEntry[] = [
     stage1: "used" as const,
     intro: "stage2" as const,
   })),
+  {
+    name: "SYNC_DAILY_TIME",
+    purpose:
+      "Practice time of each office's daily update with new data; on Saturdays it is a full pull",
+    secret: false,
+    default: DEFAULT_DAILY_TIME,
+    validation: "HH:MM",
+    feature: "Sync",
+    afterChange: "Restart",
+    stage1: "used",
+    intro: "stage2",
+  },
   {
     name: "LEDGER_ENABLED",
     purpose:

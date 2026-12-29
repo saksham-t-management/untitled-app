@@ -29,6 +29,7 @@ type Meta = {
 };
 
 const CHUNK = 400;
+const COPY_BATCH = 20_000;
 
 const toValues = (
   gen: number,
@@ -145,12 +146,33 @@ export function createSyncStore(db: Db) {
       return g;
     },
 
-    /** Database-side copy of the parent snapshot into a building generation. */
-    async copyFrom(gen: number, parent: number, office: string) {
-      await db.execute(sql`
-        INSERT INTO od_records (generation_id, office, resource, record_key, key_is_hash, pat_num, record_date, ref_key, data, fetched_at)
-        SELECT ${gen}, office, resource, record_key, key_is_hash, pat_num, record_date, ref_key, data, fetched_at
-        FROM od_records WHERE generation_id = ${parent} AND office = ${office}`);
+    /**
+     * Database-side copy of the parent snapshot into a building generation, in
+     * batches: one statement for a large office outlasts the database's reply limit.
+     */
+    async copyFrom(
+      gen: number,
+      parent: number,
+      office: string,
+      batch = COPY_BATCH,
+    ) {
+      let last = { resource: "", record_key: "" };
+      for (;;) {
+        const r = await db.execute(sql`
+          WITH src AS MATERIALIZED (
+            SELECT * FROM od_records
+            WHERE generation_id = ${parent} AND office = ${office}
+              AND (resource, record_key) > (${last.resource}, ${last.record_key})
+            ORDER BY resource, record_key LIMIT ${batch}),
+          ins AS (
+            INSERT INTO od_records (generation_id, office, resource, record_key, key_is_hash, pat_num, record_date, ref_key, data, fetched_at)
+            SELECT ${gen}, office, resource, record_key, key_is_hash, pat_num, record_date, ref_key, data, fetched_at
+            FROM src)
+          SELECT resource, record_key FROM src ORDER BY resource DESC, record_key DESC LIMIT 1`);
+        const end = rowsOf<typeof last>(r)[0];
+        if (!end) return;
+        last = end;
+      }
     },
 
     /** Findings and failures recorded on a generation (used to carry gaps forward). */

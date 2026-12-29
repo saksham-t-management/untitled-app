@@ -100,7 +100,7 @@ export const collectStatuses = createServerOnlyFn(
         lastFullAt: iso(st?.last_full_at),
         nextDue:
           o.status === "configured" && deps.settings.enabled
-            ? dueInfo(st, deps.settings, now).nextDue.toISOString()
+            ? dueInfo(st, deps.settings, now, deps.tz).nextDue.toISOString()
             : null,
         health,
         snapshot: l

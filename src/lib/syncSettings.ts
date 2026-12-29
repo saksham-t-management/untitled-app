@@ -33,15 +33,16 @@ export const SYNC_INT_SETTINGS = {
     max: 16,
     whole: true,
   },
+  /** Places for quick updates, on top of the ones full pulls use. */
+  updateConcurrency: {
+    env: "SYNC_UPDATE_CONCURRENCY",
+    def: 4,
+    min: 1,
+    max: 16,
+    whole: true,
+  },
   bootDelaySec: { env: "SYNC_BOOT_DELAY_SECONDS", def: 20, min: 0, max: 3600 },
   tickSec: { env: "SYNC_TICK_SECONDS", def: 60, min: 10, max: 3600 },
-  intervalMin: { env: "SYNC_INTERVAL_MINUTES", def: 60, min: 5, max: 1440 },
-  fullIntervalHours: {
-    env: "SYNC_FULL_INTERVAL_HOURS",
-    def: 24,
-    min: 1,
-    max: 720,
-  },
   resumeHours: { env: "SYNC_RESUME_HOURS", def: 48, min: 1, max: 720 },
   overlapMin: { env: "SYNC_OVERLAP_MINUTES", def: 60, min: 0, max: 1440 },
   patientCap: { env: "SYNC_PATIENT_CAP", def: 100000, min: 1, max: 1000000 },
@@ -90,7 +91,7 @@ export const SYNC_INT_SETTINGS = {
   dropPct: { env: "SYNC_DROP_PCT", def: 2, min: 0, max: 100 },
   leaseSec: { env: "SYNC_LEASE_SECONDS", def: 300, min: 30, max: 7200 },
   jobMaxAttempts: { env: "SYNC_JOB_MAX_ATTEMPTS", def: 3, min: 1, max: 20 },
-  staleMin: { env: "SYNC_STALE_MINUTES", def: 180, min: 10, max: 100000 },
+  staleMin: { env: "SYNC_STALE_MINUTES", def: 1800, min: 10, max: 100000 },
   keepGenerations: { env: "SYNC_KEEP_GENERATIONS", def: 2, min: 1, max: 50 },
 } satisfies Record<string, IntSpec>;
 
@@ -99,12 +100,16 @@ export type SyncSettings = { [K in keyof typeof SYNC_INT_SETTINGS]: number } & {
   readOnly: boolean;
   adjIncludeInactive: boolean;
   enabled: boolean;
+  /** Practice time (HH:MM) of the daily update; on Saturdays it is a full pull. */
+  dailyTime: string;
   /** Permissions beyond ApiReadAll; on by default because every office key was verified to have them. */
   extraPermissions: boolean;
 };
 
 /** Documented Open Dental throttle for the remote API (seconds between requests). */
 export const REMOTE_INTERVAL_SEC = { readAllOnly: 5, extraPermissions: 1 };
+
+export const DEFAULT_DAILY_TIME = "02:00";
 
 export const DEFAULT_OD_BASE_URL = "https://api.opendental.com/api/v1";
 
@@ -165,6 +170,11 @@ export function parseSyncSettings(env: EnvMap): {
       out.odIntervalSec = floor;
     }
   }
+  let dailyTime = env.SYNC_DAILY_TIME?.trim() || DEFAULT_DAILY_TIME;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyTime)) {
+    errors.push("SYNC_DAILY_TIME must be a time between 00:00 and 23:59.");
+    dailyTime = DEFAULT_DAILY_TIME;
+  }
   const readOnly = bool(env.OD_READ_ONLY, true);
   if (!readOnly)
     errors.push(
@@ -178,6 +188,7 @@ export function parseSyncSettings(env: EnvMap): {
       adjIncludeInactive: bool(env.SYNC_ADJ_INCLUDE_INACTIVE, true),
       enabled: bool(env.SYNC_ENABLED, true),
       extraPermissions,
+      dailyTime,
     },
     errors,
   };

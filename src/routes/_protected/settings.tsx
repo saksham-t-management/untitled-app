@@ -91,8 +91,10 @@ function SettingsPage() {
             {data.effectiveSync.odIntervalSec > 0
               ? `One request every ${data.effectiveSync.odIntervalSec} s per customer key`
               : "No request spacing (local API)"}{" "}
-            · up to {data.effectiveSync.officeConcurrency} offices synchronized
-            at once · permissions beyond ApiReadAll{" "}
+            · up to {data.effectiveSync.officeConcurrency} full pulls and{" "}
+            {data.effectiveSync.updateConcurrency} quick updates at once · new
+            data daily at {data.effectiveSync.dailyTime} practice time, full
+            pull on Saturdays · permissions beyond ApiReadAll{" "}
             {data.effectiveSync.extraPermissions
               ? "confirmed"
               : "not confirmed (5 s minimum on the remote API)"}

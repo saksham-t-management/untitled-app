@@ -32,11 +32,15 @@ const LOCK_KEY = 727201;
 const MAX_INTERRUPTIONS = 50;
 
 /**
- * Short updates of an office that already has a snapshot go before hours-long
- * full pulls of the same priority, so its figures do not wait for the others.
+ * Full pulls take hours, updates of an office that already has a snapshot take
+ * minutes. Each kind has its own places, so neither waits for the other.
  */
-const FULL_LAST = sql`(COALESCE(jobs.payload->>'mode', 'auto') = 'full'
-  OR NOT EXISTS (SELECT 1 FROM od_live l WHERE l.office = jobs.office))`;
+const isFull = (t: "jobs" | "b") => {
+  const j = sql.raw(t);
+  return sql`(COALESCE(${j}.payload->>'mode', 'auto') = 'full'
+  OR NOT EXISTS (SELECT 1 FROM od_live l WHERE l.office = ${j}.office))`;
+};
+const FULL_LAST = isFull("jobs");
 
 export function createQueue(db: Db) {
   return {
@@ -77,8 +81,8 @@ export function createQueue(db: Db) {
 
     /**
      * Atomically claim the next job, highest priority first, then FIFO, while
-     * fewer than `limit` syncs hold a live lease across all workers. The dedupe
-     * index keeps one active job per office. An expired lease means the worker
+     * fewer than `limit` full pulls (or `updateLimit` updates) hold a live lease
+     * across all workers. The dedupe index keeps one active job per office. An expired lease means the worker
      * stopped, not that the pull failed: it is reclaimed without using an attempt.
      * The lock is its own statement so the count is read after the previous
      * claimer committed.
@@ -87,6 +91,7 @@ export function createQueue(db: Db) {
       workerId: string,
       leaseSec: number,
       limit = 1,
+      updateLimit = limit,
     ): Promise<JobRow | null> {
       const [, r] = (await db.batch([
         db.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`),
@@ -96,6 +101,9 @@ export function createQueue(db: Db) {
           WHERE kind = ${KIND} AND (
             (status = 'queued' AND attempts < max_attempts AND run_after <= clock_timestamp())
             OR (status = 'running' AND lease_until <= clock_timestamp()))
+            AND (SELECT count(*) FROM jobs b WHERE b.kind = ${KIND} AND b.status = 'running'
+              AND b.lease_until > clock_timestamp() AND ${isFull("b")} = ${FULL_LAST})
+              < CASE WHEN ${FULL_LAST} THEN ${limit}::int ELSE ${updateLimit}::int END
           ORDER BY priority, ${FULL_LAST}, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE jobs SET status = 'running', worker_id = ${workerId},
           attempts = attempts + CASE WHEN status = 'queued' THEN 1 ELSE 0 END,
@@ -103,8 +111,6 @@ export function createQueue(db: Db) {
             to_jsonb(COALESCE((payload->>'interruptions')::int, 0) + 1)) END,
           lease_until = clock_timestamp() + make_interval(secs => ${leaseSec}), started_at = clock_timestamp()
         WHERE id IN (SELECT id FROM cand)
-          AND (SELECT count(*) FROM jobs b WHERE b.kind = ${KIND} AND b.status = 'running'
-            AND b.lease_until > clock_timestamp()) < ${limit}
         RETURNING *`),
       ] as never)) as unknown[];
       return rowsOf<JobRow>(r)[0] ?? null;
@@ -153,6 +159,15 @@ export function createQueue(db: Db) {
         UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), lease_until = NULL,
           run_after = now() + make_interval(secs => ${afterSec}), error = ${note.slice(0, 1000)}
         WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running'`);
+    },
+
+    /** Hand an update that turned out to need a full pull back to the queue as one. */
+    async requeueFull(id: number, workerId: string): Promise<boolean> {
+      const r = await db.execute(sql`
+        UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), lease_until = NULL,
+          run_after = now(), payload = jsonb_set(payload, '{mode}', '"full"')
+        WHERE id = ${id} AND worker_id = ${workerId} AND status = 'running' RETURNING id`);
+      return rowsOf(r).length > 0;
     },
 
     /** Active jobs with queue position (1 = next). */

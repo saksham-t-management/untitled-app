@@ -152,6 +152,43 @@ describe.skipIf(!hasDb)(
       expect((await q.claim("w", 60, 3))?.office).toBe("o3");
     });
 
+    it("updates have their own places; one that needs a full pull goes back to the queue", async () => {
+      const r = rig(["u1", "f1", "f2", "f3"], ["f1", "f2", "f3"]);
+      await enqueue("u1");
+      expect(await drain(r.deps)).toEqual([
+        { office: "u1", status: "published" },
+      ]);
+      await enqueue("f1", "f2", "f3");
+      const fulls = drain(r.deps);
+      await Promise.all([r.started("f1"), r.started("f2")]);
+      const update = async (now?: () => Date) => {
+        await q.enqueue("u1", "auto", 100, 3, "schedule");
+        return drain({ ...r.deps, workerId: "w-2", now });
+      };
+      // Every full place is taken and a full pull with a higher priority waits.
+      expect(await update()).toEqual([{ office: "u1", status: "published" }]);
+      expect(r.seen).not.toContain("f3");
+      await t.raw(
+        `UPDATE od_sync_state SET last_full_at = '2026-01-01' WHERE office = 'u1'`,
+      );
+      const saturday = () => new Date("2027-01-02T12:00:00Z");
+      expect(await update(saturday)).toEqual([
+        { office: "u1", status: "requeued" },
+      ]);
+      expect(
+        await t.raw(
+          `SELECT status, attempts, payload->>'mode' AS mode FROM jobs WHERE office = 'u1' AND status = 'queued'`,
+        ),
+      ).toEqual([{ status: "queued", attempts: 0, mode: "full" }]);
+      for (const s of ["f1", "f2", "f3"]) r.release(s);
+      expect((await fulls).map((x) => [x.office, x.status]).sort()).toEqual([
+        ["f1", "published"],
+        ["f2", "published"],
+        ["f3", "published"],
+        ["u1", "published"],
+      ]);
+    });
+
     it("failure, cancellation and lease expiry free capacity; a lost lease cannot be revived", async () => {
       await enqueue("p1", "p2", "p3", "p4");
       const a = await q.claim("wa", 60, 2);

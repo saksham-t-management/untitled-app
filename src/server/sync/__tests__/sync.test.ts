@@ -754,27 +754,13 @@ describe.skipIf(!hasDb)(
         );
         expect(st[0]).toMatchObject({ office: "bad", ok: false, v: false });
         expect(st[1]).toMatchObject({ office: "ok", ok: true, v: true });
-        // Scheduling: nothing due right after success; failure gated one interval.
-        const states = await t.raw(
+        const ready = await t.raw(
           `SELECT * FROM od_sync_state WHERE office='ok'`,
         );
-        expect(dueInfo(states[0] as never, settings, new Date()).due).toBe(
-          false,
-        );
         expect(
-          dueInfo(
-            states[0] as never,
-            settings,
-            new Date(Date.now() + 61 * 60000),
-          ),
-        ).toMatchObject({ due: true, mode: "incremental" });
-        expect(
-          dueInfo(
-            states[0] as never,
-            settings,
-            new Date(Date.now() + 25 * 3600000),
-          ).mode,
-        ).toBe("full");
+          dueInfo(ready[0] as never, settings, new Date(), "America/New_York")
+            .due,
+        ).toBe(false);
       });
     });
   },
