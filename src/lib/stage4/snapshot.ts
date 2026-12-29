@@ -231,6 +231,9 @@ export type SnapshotSummary = {
   };
 };
 
+/** Starts the reason given while an office's figures are built in the background. */
+export const PREPARING = "Figures are being prepared";
+
 export type SnapshotSheet = {
   version: 1;
   date: string;

@@ -22,7 +22,7 @@ import {
   loadGeneration,
   loadReportInput,
 } from "@/server/reports/load";
-import { safeMessage } from "@/server/db/problem";
+import { logMessage, safeMessage } from "@/server/db/problem";
 import type { TaskQueue } from "@/server/reports/tasks";
 import type { Db } from "@/server/sync/store";
 
@@ -198,6 +198,38 @@ export async function serveView(
     error: null,
     range: report.range,
   };
+}
+
+const preparing = new Set<string>();
+const prepareErrors = new Map<string, string>();
+let prepareChain: Promise<void> = Promise.resolve();
+
+/**
+ * Build an uncached custom view without making the caller wait. Builds read a
+ * whole snapshot, so they run one at a time. Returns the last failure, if any.
+ */
+export function prepareView(
+  db: Db,
+  office: string,
+  range: Range,
+  today: string,
+): string | null {
+  const key = `${office}|${range.from ?? ""}|${range.to ?? ""}`;
+  if (!preparing.has(key)) {
+    preparing.add(key);
+    prepareChain = prepareChain.then(async () => {
+      try {
+        await serveView(db, { office, req: { kind: "custom", range }, today });
+        prepareErrors.delete(key);
+      } catch (e) {
+        prepareErrors.set(key, safeMessage(e));
+        console.error(`[reports] view build failed: ${logMessage(e)}`);
+      } finally {
+        preparing.delete(key);
+      }
+    });
+  }
+  return prepareErrors.get(key) ?? null;
 }
 
 /** Background upkeep: presets, recently used custom ranges, and pruning. */

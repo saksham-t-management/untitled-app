@@ -91,6 +91,7 @@ const sheetFor = createServerOnlyFn(async (request: Request) => {
     rs: c.deps.report,
     live: wantsLive(url),
     now: c.now,
+    page: true,
   });
   return { sheet, c } as const;
 });

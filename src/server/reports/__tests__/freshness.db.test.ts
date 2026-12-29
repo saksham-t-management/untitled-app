@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { snapshotCsv } from "@/lib/stage4/snapshot";
+import { PREPARING, snapshotCsv } from "@/lib/stage4/snapshot";
 import { validatePlaybook } from "@/lib/stage4/playbooks";
 import type { FetchLike } from "@/server/od/client";
 import { storeLedgerMonth } from "@/server/reports/ledger";
@@ -291,6 +291,44 @@ describe.skipIf(!hasDb)(
       expect(
         await t.raw(`SELECT content FROM report_artifacts WHERE id = $1`, [id]),
       ).toEqual([{ content }]);
+    });
+
+    it("a page request reports figures as being prepared instead of waiting for a raw-data build", async () => {
+      const o = office("raw-office", "R", "Raw", "R");
+      await t.raw(
+        `WITH g AS (INSERT INTO od_generations (office, kind, status, published_at) VALUES ($1, 'full', 'published', now()) RETURNING id)
+         INSERT INTO od_live (office, generation_id) SELECT $1, id FROM g`,
+        [o.slug],
+      );
+      const page = async () => {
+        const sheet = await getSheet({
+          db: t.db,
+          date: TODAY,
+          today: TODAY,
+          tz: TZ,
+          offices: [o],
+          rs,
+          now: et("2026-12-23 09:05"),
+          live: true,
+          page: true,
+        });
+        return sheet.offices.find((x) => x.slug === o.slug);
+      };
+      const isPreparing = (r: Awaited<ReturnType<typeof page>>) =>
+        !!r?.reasons.some((x) => x.startsWith(PREPARING));
+      const first = await page();
+      expect(isPreparing(first)).toBe(true);
+      expect(first).toMatchObject({
+        state: "unavailable",
+        mtdProduction: null,
+      });
+      await expect
+        .poll(async () => isPreparing(await page()), {
+          timeout: 60_000,
+          interval: 500,
+        })
+        .toBe(false);
+      expect((await page())?.financialSource).toBe("raw");
     });
   },
 );

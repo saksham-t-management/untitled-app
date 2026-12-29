@@ -15,6 +15,7 @@ import { count, money, percent } from "@/components/tm/report-ui";
 import { fmtTime, Panel, Pill } from "@/components/tm/shell";
 import {
   nextSort,
+  PREPARING,
   SNAPSHOT_COLUMNS,
   type SnapshotSheet,
   type SortDir,
@@ -135,7 +136,12 @@ export function DailySnapshotCard({ configured }: { configured: string[] }) {
     retry: (failures, e) =>
       failures < (e instanceof ServerUnavailableError ? 5 : 3),
     refetchInterval: (query) =>
-      query.state.status === "error" ? 20_000 : 5 * 60 * 1000,
+      query.state.status === "error" ||
+      query.state.data?.sheet.incomplete.some((o) =>
+        o.reasons.some((r) => r.startsWith(PREPARING)),
+      )
+        ? 20_000
+        : 5 * 60 * 1000,
   });
   const sheet = q.data?.sheet;
   const ordered = useMemo(

@@ -9,6 +9,7 @@ import type { ReportSettings } from "@/lib/reportSettings";
 import {
   assembleSheet,
   DEFAULT_SNAPSHOT_SETTINGS,
+  PREPARING,
   priorYearFigures,
   ratio,
   round2,
@@ -31,7 +32,12 @@ import {
 } from "@/server/reports/ledger";
 import { loadGeneration } from "@/server/reports/load";
 import { providerReportFor } from "@/server/reports/serve";
-import { serveView } from "@/server/reports/views";
+import {
+  prepareView,
+  readView,
+  serveView,
+  viewKey,
+} from "@/server/reports/views";
 import { readCache, readNewPatientDays } from "@/server/stage4/caches";
 import type { Db } from "@/server/sync/store";
 
@@ -118,6 +124,8 @@ export type Financials = {
   notices: string[];
   /** How recent the source is for the range; null when there is no source. */
   freshness: Freshness | null;
+  /** Set while the figures are being built in the background. */
+  preparing?: string;
 };
 
 /**
@@ -144,7 +152,8 @@ async function wholeMonthProduction(
 /**
  * Production = provider-report Tot Prod; collections = patient splits + insurance
  * checks by CheckDate. A source read before the range began gives no figures; one
- * read during it keeps its figures with a notice.
+ * read during it keeps its figures with a notice. A page request never waits for
+ * a raw-data build: it reports the figures as being prepared instead.
  */
 export async function officeFinancials(
   db: Db,
@@ -153,6 +162,7 @@ export async function officeFinancials(
   today: string,
   rs: ReportSettings,
   tz: string,
+  page = false,
 ): Promise<Financials> {
   const cov = await ledgerCoverage(db, office, range, today, rs, tz);
   if (cov.covered && cov.freshness.state === "stale")
@@ -195,9 +205,22 @@ export async function officeFinancials(
       notices: [`No ledger (${cov.reason}) and no stored snapshot.`],
       freshness: null,
     };
+  const req = { kind: "custom" as const, range };
+  if (page && !(await readView(db, office, viewKey(req)))) {
+    const failed = prepareView(db, office, range, today);
+    return {
+      production: null,
+      collections: null,
+      source: "none",
+      sourceAt: null,
+      notices: [`Raw-data fallback (ledger: ${cov.reason})`],
+      freshness: null,
+      preparing: `${PREPARING} from stored records${failed ? ` (last attempt failed: ${failed})` : ""}.`,
+    };
+  }
   const view = await serveView(db, {
     office,
-    req: { kind: "custom", range },
+    req,
     today,
   });
   if (!view)
@@ -266,7 +289,12 @@ export type SheetInputs = {
     { reasons: string[]; remedies: string[]; notices: string[] }
   >;
   mode?: SnapshotSheet["mode"];
+  /** A person is waiting: read offices together and leave slow builds to the background. */
+  page?: boolean;
 };
+
+/** Offices read at once for a page request. */
+const PAGE_LANES = 8;
 
 const LATE_MIN = 60;
 
@@ -333,22 +361,27 @@ export async function officeRow(
       reasons: [`Configuration error: ${o.office.error ?? "invalid keys"}`],
     };
   const month = monthOf(i.date);
-  const mtd = await officeFinancials(
-    i.db,
-    o.slug,
-    { from: monthBounds(month).first, to: i.date },
-    i.today,
-    i.rs,
-    i.tz,
-  );
-  const day = await officeFinancials(
-    i.db,
-    o.slug,
-    { from: i.date, to: i.date },
-    i.today,
-    i.rs,
-    i.tz,
-  );
+  const figures = (from: string) =>
+    officeFinancials(
+      i.db,
+      o.slug,
+      { from, to: i.date },
+      i.today,
+      i.rs,
+      i.tz,
+      i.page,
+    );
+  const first = monthBounds(month).first;
+  // Raw-data builds are large, so outside page requests they run in turn.
+  const [mtd, day] = i.page
+    ? await Promise.all([figures(first), figures(i.date)])
+    : [await figures(first), await figures(i.date)];
+  const pyMonth = monthOf(priorYearDate(i.date));
+  const [np, sc, py] = await Promise.all([
+    readCache(i.db, "np", o.slug, month),
+    i.date === i.today ? readCache(i.db, "sched", o.slug, month) : null,
+    readCache(i.db, "prior", o.slug, pyMonth),
+  ]);
   const at = (iso: string) => {
     const c = practiceClock(new Date(iso), i.tz);
     return `${c.date} ${c.hhmm}`;
@@ -370,6 +403,8 @@ export async function officeRow(
     financialSource: mtd.source,
     sourceTimes: { ...base.sourceTimes, financial: mtd.sourceAt },
   };
+  const preparing = mtd.preparing ?? day.preparing;
+  if (preparing) reasons.push(preparing);
   if (day.freshness?.state === "stale")
     reasons.push(
       `Figures for ${i.date} are unavailable. ${day.freshness.reason}`,
@@ -393,7 +428,6 @@ export async function officeRow(
   if (mtd.collections === null && mtd.production !== null)
     reasons.push("Collections are unavailable.");
 
-  const np = await readCache(i.db, "np", o.slug, month);
   if (np?.fetchedAt) {
     const days = await readNewPatientDays(i.db, o.slug, month);
     row.sourceTimes.newPatients = np.fetchedAt;
@@ -435,7 +469,6 @@ export async function officeRow(
 
   const isToday = i.date === i.today;
   if (isToday) {
-    const sc = await readCache(i.db, "sched", o.slug, month);
     const net = sc?.fetchedAt
       ? Number((sc.data as { net?: number })?.net)
       : null;
@@ -471,8 +504,6 @@ export async function officeRow(
       );
   }
 
-  const pyMonth = monthOf(priorYearDate(i.date));
-  const py = await readCache(i.db, "prior", o.slug, pyMonth);
   const pyDays = py?.fetchedAt
     ? ((py.data as { days?: Record<string, number> })?.days ?? null)
     : null;
@@ -497,8 +528,15 @@ export async function officeRow(
 export async function computeSheet(i: SheetInputs): Promise<SnapshotSheet> {
   const settings = i.settings ?? (await readSnapshotSettings(i.db));
   const list = sheetOffices(i.offices);
-  const rows: SnapshotOffice[] = [];
-  for (const o of list) rows.push(await officeRow(i, o, settings));
+  const rows: SnapshotOffice[] = new Array(list.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < list.length) {
+      const n = next++;
+      rows[n] = await officeRow(i, list[n], settings);
+    }
+  };
+  await Promise.all(Array.from({ length: i.page ? PAGE_LANES : 1 }, lane));
   return assembleSheet({
     date: i.date,
     tz: i.tz,
