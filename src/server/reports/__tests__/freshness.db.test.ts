@@ -330,5 +330,51 @@ describe.skipIf(!hasDb)(
         .toBe(false);
       expect((await page())?.financialSource).toBe("raw");
     });
+
+    it("a slow task does not hold up refreshes queued after it", async () => {
+      await t.raw(`DELETE FROM jobs`);
+      const o = office("slow-office", "S", "Slow", "S");
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let agingStarted = false;
+      const fetch: FetchLike = async (url) => {
+        if (String(url).includes("/reports/Aging")) {
+          agingStarted = true;
+          await held;
+        }
+        return Response.json([]);
+      };
+      const base = makeDeps({
+        db: t.db,
+        fetch,
+        offices: [o],
+        clock: { t: et("2026-12-23 12:00") },
+      });
+      const deps = {
+        ...base,
+        report: { ...rs, ledgerRetainYears: 0 },
+        sync: { ...base.sync, officeConcurrency: 1 },
+      };
+      const places = { any: 0, quick: 0 };
+      await deps.tasks.enqueue("ar", o.slug, { force: true });
+      const slow = drainTasks(deps, 50, places);
+      try {
+        await expect.poll(() => agingStarted, { timeout: 30_000 }).toBe(true);
+        await expect.poll(() => places.quick, { timeout: 30_000 }).toBe(0);
+        await deps.tasks.enqueue("ledger", o.slug);
+        await deps.tasks.enqueue("prior", o.slug);
+        const next = await drainTasks(deps, 50, places);
+        // The one ordinary place is taken; only the quick refresh runs.
+        expect(next).toEqual([{ kind: "ledger", office: o.slug, ok: true }]);
+      } finally {
+        release();
+      }
+      const rest = await slow;
+      expect(rest.map((r) => r.kind)).toEqual(["ar", "prior"]);
+      expect(places).toEqual({ any: 0, quick: 0 });
+      await t.raw(`DELETE FROM jobs`);
+    });
   },
 );

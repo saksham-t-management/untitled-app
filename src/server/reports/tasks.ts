@@ -31,6 +31,8 @@ export const TASK_KINDS: TaskKind[] = [
   "sched",
   "totals",
 ];
+/** Short refreshes behind the figures on screen; one place is kept for them. */
+export const QUICK_KINDS: TaskKind[] = ["ledger", "np", "sched", "totals"];
 /** Stage 4 operations lane (cutoff capture, deliveries, freezes, data checks). */
 export const OPS_KINDS: TaskKind[] = ["capture", "playbook", "freeze", "check"];
 
@@ -49,11 +51,14 @@ export type TaskRow = {
 const rowsOf = <T>(r: unknown): T[] =>
   ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
 
-export function createTaskQueue(db: Db, kinds: TaskKind[] = TASK_KINDS) {
-  const kindList = sql.join(
+const kindsSql = (kinds: TaskKind[]) =>
+  sql.join(
     kinds.map((k) => sql`${k}`),
     sql`, `,
   );
+
+export function createTaskQueue(db: Db, kinds: TaskKind[] = TASK_KINDS) {
+  const kindList = kindsSql(kinds);
   return {
     async enqueue(
       kind: TaskKind,
@@ -75,11 +80,15 @@ export function createTaskQueue(db: Db, kinds: TaskKind[] = TASK_KINDS) {
       return rowsOf<{ id: number; inserted: boolean }>(r)[0];
     },
 
-    async claim(workerId: string, leaseSec: number): Promise<TaskRow | null> {
+    async claim(
+      workerId: string,
+      leaseSec: number,
+      only?: TaskKind[],
+    ): Promise<TaskRow | null> {
       const r = await db.execute(sql`
         WITH cand AS (
           SELECT id FROM jobs
-          WHERE kind IN (${kindList}) AND attempts < max_attempts AND (
+          WHERE kind IN (${only ? kindsSql(only) : kindList}) AND attempts < max_attempts AND (
             (status = 'queued' AND run_after <= now()) OR (status = 'running' AND lease_until <= now()))
           ORDER BY priority, run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         UPDATE jobs SET status = 'running', worker_id = ${workerId}, attempts = attempts + 1,

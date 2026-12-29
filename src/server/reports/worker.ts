@@ -28,7 +28,11 @@ import {
   ledgerMonths,
   refreshLedger,
 } from "@/server/reports/ledger";
-import type { TaskQueue, TaskRow } from "@/server/reports/tasks";
+import {
+  QUICK_KINDS,
+  type TaskQueue,
+  type TaskRow,
+} from "@/server/reports/tasks";
 import { refreshTotals, TOTALS_KEY, totalsDue } from "@/server/reports/totals";
 import { viewsNeedUpkeep, viewUpkeep } from "@/server/reports/views";
 import type { Db } from "@/server/sync/store";
@@ -235,27 +239,45 @@ async function runTask(deps: ReportDeps, t: TaskRow, signal: AbortSignal) {
   );
 }
 
+/** Places in use, shared by overlapping drains in one process. */
+export type ReportPlaces = { any: number; quick: number };
+
 /**
- * Drain report tasks with a few lanes, so one office's long refresh does not
- * hold up the others. Results are in claim order.
+ * Drain report tasks with a few lanes, plus one that takes only quick
+ * refreshes. Drains may overlap: each fills the places still free, so a long
+ * task never holds up the others. Results are in claim order.
  */
-export async function drainTasks(deps: ReportDeps, maxJobs = 50) {
+export async function drainTasks(
+  deps: ReportDeps,
+  maxJobs = 50,
+  places: ReportPlaces = { any: 0, quick: 0 },
+) {
   const results: Array<{ kind: string; office: string; ok: boolean }> = [];
   await deps.tasks.recover();
   let started = 0;
-  const lane = async () => {
-    while (started < maxJobs) {
-      started++;
-      const t = await deps.tasks.claim(deps.workerId, deps.sync.leaseSec);
-      if (!t) return;
-      const result = { kind: t.kind, office: t.office, ok: false };
-      results.push(result);
-      result.ok = await runClaimedTask(deps, t);
+  const lane = async (place: keyof ReportPlaces) => {
+    places[place]++;
+    try {
+      while (started < maxJobs) {
+        started++;
+        const t = await deps.tasks.claim(
+          deps.workerId,
+          deps.sync.leaseSec,
+          place === "quick" ? QUICK_KINDS : undefined,
+        );
+        if (!t) return;
+        const result = { kind: t.kind, office: t.office, ok: false };
+        results.push(result);
+        result.ok = await runClaimedTask(deps, t);
+      }
+    } finally {
+      places[place]--;
     }
   };
-  const lanes = await Promise.allSettled(
-    Array.from({ length: deps.sync.officeConcurrency }, lane),
-  );
+  const running: Promise<void>[] = [];
+  while (places.any < deps.sync.officeConcurrency) running.push(lane("any"));
+  if (places.quick < 1) running.push(lane("quick"));
+  const lanes = await Promise.allSettled(running);
   const failed = lanes.find((l) => l.status === "rejected");
   if (failed) throw (failed as PromiseRejectedResult).reason;
   return results;

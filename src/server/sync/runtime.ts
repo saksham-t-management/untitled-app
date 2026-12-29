@@ -12,7 +12,8 @@ type G = typeof globalThis & {
     dbProblem?: { message: string; ref: string; since: string } | null;
     lastTickAt: string | null;
     lastTickError: string | null;
-    reportsDraining?: boolean;
+    /** Report tasks running in this process, across overlapping ticks. */
+    reportPlaces?: { any: number; quick: number };
     opsDraining?: boolean;
     lastOpsAt?: string | null;
     lastOpsError?: string | null;
@@ -190,10 +191,9 @@ export const kickOps = createServerOnlyFn(() => {
 
 /**
  * Report upkeep lane (views, ledger, AR); independent of the sync lane. Due
- * work is queued on every tick, even while a slow office is still draining.
+ * work is queued on every tick, and starts even while a slow office is running.
  */
 export const reportTick = createServerOnlyFn(async (reason: string) => {
-  let draining = false;
   try {
     const { getConfig } = await import("@/server/core");
     const { report } = getConfig();
@@ -213,15 +213,11 @@ export const reportTick = createServerOnlyFn(async (reason: string) => {
       now - state.lastArCheckAt >= deps.report.arCheckHours * 3600000;
     if (arCheck) state.lastArCheckAt = now;
     await scheduleReportTasks(deps, { arCheck });
-    if (state.reportsDraining) return { skipped: true };
-    state.reportsDraining = true;
-    draining = true;
-    return { results: await drainTasks(deps) };
+    state.reportPlaces ??= { any: 0, quick: 0 };
+    return { results: await drainTasks(deps, 50, state.reportPlaces) };
   } catch (e) {
     console.error(`[reports] tick failed: ${logMessage(e)}`);
     return { error: safeMessage(e) };
-  } finally {
-    if (draining) state.reportsDraining = false;
   }
 });
 

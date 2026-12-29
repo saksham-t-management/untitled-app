@@ -75,7 +75,7 @@ describe("Stage 5E integration", () => {
       "mailDraining",
       "indexDraining",
       "opsDraining",
-      "reportsDraining",
+      "reportPlaces",
     ])
       expect(rt, name).toContain(name);
     expect(read("src/services/api.ts")).toMatch(
